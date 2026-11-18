@@ -144,6 +144,13 @@ public:
   virtual BuildValue getResultForOutput(Node* node,
                                         const BuildValue& value) = 0;
 
+  /// Get the appropriate output for a particular node (known to be produced by
+  /// this command) given the command's encoded result. A command with many
+  /// outputs is asked once for each of them, so commands whose result holds
+  /// one file info per output decode only the node's.
+  virtual BuildValue getResultForOutputFromData(Node* node,
+                                                const core::ValueType& value);
+
   /// @}
   
   /// @name Command Execution{

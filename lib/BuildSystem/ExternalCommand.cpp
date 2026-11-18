@@ -171,23 +171,52 @@ getResultForOutput(Node* node, const BuildValue& value) {
     return BuildValue::makeVirtualInput();
   }
     
-  // Find the index of the output node.
-  //
-  // FIXME: This is O(N). We don't expect N to be large in practice, but it
-  // could be.
-  auto it = std::find(outputs.begin(), outputs.end(), node);
-  assert(it != outputs.end());
-    
-  auto idx = it - outputs.begin();
-  assert(idx < static_cast<ssize_t>(value.getNumOutputs()));
+  auto idx = getOutputIndex(node);
+  assert(idx && *idx < value.getNumOutputs());
 
-  auto& info = value.getNthOutputInfo(idx);
+  auto& info = value.getNthOutputInfo(*idx);
   if (info.isMissing())
     return BuildValue::makeMissingOutput();
     
   return BuildValue::makeExistingInput(info);
 }
   
+llvm::Optional<unsigned> ExternalCommand::getOutputIndex(Node* node) {
+  std::lock_guard<std::mutex> guard(outputIndicesMutex);
+  // Outputs are only ever appended, so the map is current while the sizes
+  // match.
+  if (outputIndices.size() != outputs.size()) {
+    outputIndices.clear();
+    for (unsigned i = 0, e = outputs.size(); i != e; ++i)
+      outputIndices.insert({outputs[i], i});
+  }
+  auto it = outputIndices.find(node);
+  if (it == outputIndices.end())
+    return llvm::None;
+  return it->second;
+}
+
+BuildValue ExternalCommand::
+getResultForOutputFromData(Node* node, const core::ValueType& valueData) {
+  // Commands that didn't succeed, and virtual nodes, take the general path.
+  auto buildNode = static_cast<BuildNode*>(node);
+  llvm::Optional<unsigned> index;
+  if (!buildNode->isVirtual() || buildNode->isCommandTimestamp())
+    index = getOutputIndex(node);
+
+  BuildValue::Kind kind;
+  FileInfo info;
+  if (!index ||
+      !BuildValue::decodeNthOutputInfo(valueData, *index, kind, info) ||
+      (kind != BuildValue::Kind::SuccessfulCommand &&
+       kind != BuildValue::Kind::SuccessfulCommandWithOutputSignature)) {
+    return getResultForOutput(node, BuildValue::fromData(valueData));
+  }
+  if (info.isMissing())
+    return BuildValue::makeMissingOutput();
+  return BuildValue::makeExistingInput(info);
+}
+
 bool ExternalCommand::isResultValid(BuildSystem& system,
                                     const BuildValue& value) {
   // Treat the command as always out-of-date, if requested.

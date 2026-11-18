@@ -768,11 +768,9 @@ class ProducedNodeTask : public Task {
 
   virtual void provideValue(TaskInterface, uintptr_t inputID,
                             const KeyType& key, const ValueType& valueData) override {
-    auto value = BuildValue::fromData(valueData);
-
     // Extract the node result from the command.
     assert(producingCommand);
-    nodeResult = producingCommand->getResultForOutput(&node, value);
+    nodeResult = producingCommand->getResultForOutputFromData(&node, valueData);
   }
 
   virtual void inputsAvailable(TaskInterface ti) override {
