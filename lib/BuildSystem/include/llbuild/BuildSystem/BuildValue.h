@@ -97,6 +97,9 @@ public:
 
     /// A value produced by a successful command with an output signature.
     SuccessfulCommandWithOutputSignature,
+
+    /// A value produced by a successful command which also carries a client-defined payload.
+    SuccessfulCommandWithPayload,
   };
   
 private:
@@ -129,6 +132,9 @@ private:
   // customized to each exact value.
   basic::StringList stringValues;
 
+  /// Opaque client payload .
+  std::string payload;
+
   bool kindHasSignature() const {
     return isDirectoryTreeSignature() || isDirectoryTreeStructureSignature() ||
         kind == Kind::SuccessfulCommandWithOutputSignature;
@@ -140,6 +146,10 @@ private:
 
   bool kindHasOutputInfo() const {
     return isExistingInput() || isSuccessfulCommand() || isDirectoryContents();
+  }
+
+  bool kindHasPayload() const {
+    return kind == Kind::SuccessfulCommandWithPayload;
   }
   
 private:
@@ -179,6 +189,13 @@ private:
     assert(kindHasStringList());
   }
 
+  BuildValue(Kind kind, ArrayRef<FileInfo> outputInfos, StringRef payload)
+      : BuildValue(kind, outputInfos)
+  {
+    assert(kindHasPayload());
+    this->payload = payload.str();
+  }
+
   std::vector<StringRef> getStringListValues() const {
     assert(kindHasStringList());
     return stringValues.getValues();
@@ -210,6 +227,9 @@ public:
     if (rhs.kindHasStringList()) {
       stringValues = std::move(rhs.stringValues);
     }
+    if (rhs.kindHasPayload()) {
+      payload = std::move(rhs.payload);
+    }
   }
   BuildValue& operator=(BuildValue&& rhs) {
     if (this != &rhs) {
@@ -229,6 +249,11 @@ public:
       }
       if (rhs.kindHasStringList()) {
         stringValues = std::move(rhs.stringValues);
+      }
+      if (rhs.kindHasPayload()) {
+        payload = std::move(rhs.payload);
+      } else {
+        payload.clear();
       }
     }
     return *this;
@@ -253,6 +278,9 @@ public:
 
     if (rhs.kindHasStringList()) {
       stringValues = basic::StringList(ArrayRef<StringRef>(rhs.stringValues.getValues()));
+    }
+    if (rhs.kindHasPayload()) {
+      payload = rhs.payload;
     }
   }
 
@@ -321,6 +349,9 @@ public:
   static BuildValue makeSuccessfulCommandWithOutputSignature(ArrayRef<FileInfo> outputInfos, basic::CommandSignature signature) {
     return BuildValue(Kind::SuccessfulCommandWithOutputSignature, outputInfos, signature);
   }
+  static BuildValue makeSuccessfulCommandWithPayload(ArrayRef<FileInfo> outputInfos, StringRef payload) {
+    return BuildValue(Kind::SuccessfulCommandWithPayload, outputInfos, payload);
+  }
 
   /// @}
 
@@ -347,7 +378,8 @@ public:
   bool isFailedInput() const { return kind == Kind::FailedInput; }
   bool isSuccessfulCommand() const {
     return kind == Kind::SuccessfulCommand ||
-        kind == Kind::SuccessfulCommandWithOutputSignature;
+        kind == Kind::SuccessfulCommandWithOutputSignature ||
+        kind == Kind::SuccessfulCommandWithPayload;
 
   }
   bool isFailedCommand() const { return kind == Kind::FailedCommand; }
@@ -414,6 +446,11 @@ public:
     return signature;
   }
 
+  StringRef getPayload() const {
+    assert(kindHasPayload() && "invalid call for value kind");
+    return payload;
+  }
+
   /// @}
 
   /// @name Conversion to core ValueType.
@@ -475,6 +512,9 @@ inline buildsystem::BuildValue::BuildValue(basic::BinaryDecoder& coder) {
   if (kindHasStringList()) {
     stringValues = basic::StringList(coder);
   }
+  if (kindHasPayload()) {
+    coder.read(payload);
+  }
   coder.finish();
 }
 
@@ -491,6 +531,9 @@ inline core::ValueType buildsystem::BuildValue::toData() const {
   }
   if (kindHasStringList()) {
     stringValues.encode(coder);
+  }
+  if (kindHasPayload()) {
+    coder.write(payload);
   }
   return coder.contents();
 }

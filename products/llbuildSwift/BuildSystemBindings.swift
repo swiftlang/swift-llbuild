@@ -82,10 +82,17 @@ public struct BuildSystemCommandInterface {
     // and each command will get a personalized instance of the command interface.
     private let _buildsystemInterface: OpaquePointer
     private let _taskInterface: llb_task_interface_t
+    private let _commandWrapper: CommandWrapper
 
-    fileprivate init(_ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t) {
+    fileprivate init(_ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t, commandWrapper: CommandWrapper) {
         _buildsystemInterface = buildsystemInterface
         _taskInterface = taskInterface
+        _commandWrapper = commandWrapper
+    }
+
+    /// Provides an opaque, client-defined payload to attach to the result of the command's current execution.
+    public func setResultPayload(_ payload: [UInt8]) {
+        _commandWrapper.pendingResultPayload = payload
     }
 
     /// Requests an input from the build system which will be provided to the command when it is available
@@ -211,9 +218,13 @@ private final class ToolWrapper {
             _delegate.is_result_valid_with_fallback = {
                 return BuildSystem.toCommandWrapper($0!).isResultValid($1!, $2!, $3!, $4!)
             }
+            _delegate.copy_result_payload = {
+                return BuildSystem.toCommandWrapper($0!).copyResultPayload($1!, $2!)
+            }
         } else {
             _delegate.is_result_valid = nil
             _delegate.is_result_valid_with_fallback = nil
+            _delegate.copy_result_payload = nil
         }
         let shouldExecuteDetached = (command as? ExternalDetachedCommand)?.shouldExecuteDetached == true
         if shouldExecuteDetached {
@@ -437,6 +448,7 @@ public extension ProducesCustomBuildValue {
 private final class CommandWrapper {
     let command: ExternalCommand
     var _command: Command
+    var pendingResultPayload: [UInt8]?
 
     init(command: ExternalCommand) {
         self.command = command
@@ -514,7 +526,7 @@ private final class CommandWrapper {
     }
 
     func start(_: OpaquePointer, _ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t) {
-        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
+        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface, commandWrapper: self)
         return command.start(_command, commandInterface)
     }
 
@@ -524,12 +536,13 @@ private final class CommandWrapper {
             fatalError("Could not decode incoming build value.")
         }
 
-        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
+        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface, commandWrapper: self)
         return command.provideValue(_command, commandInterface, buildValue, inputID)
     }
 
     func executeCommand(_: OpaquePointer, _ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t, _ jobContext: OpaquePointer) -> CommandResult {
-        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
+        pendingResultPayload = nil
+        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface, commandWrapper: self)
         return command.execute(_command, commandInterface, JobContext(jobContext))
     }
 
@@ -541,7 +554,8 @@ private final class CommandWrapper {
         _ resultContext: UnsafeMutableRawPointer?,
         _ resultFn: @escaping (_ resultContext: UnsafeMutableRawPointer?, CommandResult, OpaquePointer?) -> ()
     ) {
-        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
+        pendingResultPayload = nil
+        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface, commandWrapper: self)
         func resultReceiver(_ result: CommandResult, value: BuildValue?) {
             if var value {
                 resultFn(resultContext, result, BuildValue.move(&value))
@@ -552,12 +566,22 @@ private final class CommandWrapper {
         return (command as! ExternalDetachedCommand).executeDetached(_command, commandInterface, JobContext(jobContext), resultReceiver)
     }
 
+    func copyResultPayload(_: OpaquePointer, _ data: UnsafeMutablePointer<llb_data_t>) -> Bool {
+        guard let payload = pendingResultPayload else {
+            return false
+        }
+        pendingResultPayload = nil
+        data.pointee = payload.isEmpty ? llb_data_t(length: 0, data: nil) : copiedDataFromBytes(payload)
+        return true
+    }
+
     func cancelDetachedCommand(_: OpaquePointer) {
         return (command as! ExternalDetachedCommand).cancelDetached(_command)
     }
 
     func executeCommand(_: OpaquePointer, _ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t, _ jobContext: OpaquePointer) -> BuildValue {
-        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
+        pendingResultPayload = nil
+        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface, commandWrapper: self)
         return (command as! ProducesCustomBuildValue).execute(_command, commandInterface, JobContext(jobContext))
     }
 

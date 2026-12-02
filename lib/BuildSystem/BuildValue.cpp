@@ -42,6 +42,7 @@ StringRef BuildValue::stringForKind(BuildValue::Kind kind) {
     CASE(Target);
     CASE(StaleFileRemoval);
     CASE(SuccessfulCommandWithOutputSignature);
+    CASE(SuccessfulCommandWithPayload);
 #undef CASE
   }
   return "<unknown>";
@@ -81,6 +82,9 @@ void BuildValue::dump(raw_ostream& os) const {
       os << '"';
     }
     os << "]";
+  }
+  if (kindHasPayload()) {
+    os << ", payloadSize=" << payload.size();
   }
   os << ")";
 }

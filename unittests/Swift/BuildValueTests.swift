@@ -191,6 +191,20 @@ class BuildValueTests: XCTestCase {
     XCTAssertNotEqual(buildValue, BuildValue.SuccessfulCommandWithOutputSignature(outputInfos: Array(fileInfos.dropFirst()), signature: 3))
   }
   
+  func testSuccessfulCommandWithPayload() {
+    let fileInfos = [1, 2].map {
+      BuildValue.FileInfo(device: 1 * $0, inode: 2 * $0, mode: 3 * $0, size: 4 * $0, modTime: BuildValue.FileTimestamp(seconds: 5 * $0, nanoseconds: 6 * $0))
+    }
+    let payload: [UInt8] = [0, 1, 2, 255, 0]
+    let buildValue = BuildValue.SuccessfulCommandWithPayload(outputInfos: fileInfos, payload: payload)
+    XCTAssertEqual(buildValue.kind, .successfulCommandWithPayload)
+    XCTAssertEqual(buildValue.outputInfos, fileInfos)
+    XCTAssertEqual(buildValue.payload, payload)
+    XCTAssertEqual(buildValue, BuildValue.SuccessfulCommandWithPayload(outputInfos: fileInfos, payload: payload))
+    XCTAssertNotEqual(buildValue, BuildValue.SuccessfulCommandWithPayload(outputInfos: fileInfos, payload: [1]))
+    XCTAssertEqual(BuildValue.SuccessfulCommandWithPayload(outputInfos: fileInfos, payload: []).payload, [])
+  }
+
   func testConstruct() {
     func test<T: BuildValue>(_ instance: T, test: (T) -> Void) {
       let data = instance.valueData
@@ -290,6 +304,12 @@ class BuildValueTests: XCTestCase {
       XCTAssertEqual($0.kind, .successfulCommandWithOutputSignature)
       XCTAssertEqual($0.outputInfos, [fileInfo])
       XCTAssertEqual($0.signature, signature)
+    }
+
+    test(BuildValue.SuccessfulCommandWithPayload(outputInfos: [fileInfo], payload: [1, 2, 3])) {
+      XCTAssertEqual($0.kind, .successfulCommandWithPayload)
+      XCTAssertEqual($0.outputInfos, [fileInfo])
+      XCTAssertEqual($0.payload, [1, 2, 3])
     }
   }
 

@@ -1210,7 +1210,21 @@ class CAPIExternalCommand : public ExternalCommand {
     if (currentBuildValue)
       return BuildValue(currentBuildValue->getInternalBuildValue());
 
-    return ExternalCommand::computeCommandResult(system, ti);
+    SmallVector<FileInfo, 8> outputInfos;
+    computeOutputInfos(system, ti, outputInfos);
+
+    llb_data_t payload{};
+    if (cAPIDelegate.copy_result_payload &&
+        cAPIDelegate.copy_result_payload(cAPIDelegate.context,
+                                         (llb_buildsystem_command_t*)this,
+                                         &payload)) {
+      BuildValue result = BuildValue::makeSuccessfulCommandWithPayload(
+          outputInfos, StringRef((const char*)payload.data, payload.length));
+
+      llb_data_destroy(&payload);
+      return result;
+    }
+    return BuildValue::makeSuccessfulCommand(outputInfos);
   }
 
   bool isResultValid(BuildSystem& system, const BuildValue& value) override {
