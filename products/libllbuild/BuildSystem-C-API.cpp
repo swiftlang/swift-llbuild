@@ -1048,8 +1048,6 @@ class CAPIExternalCommand : public ExternalCommand {
   // executeExternalCommand().
   CAPIBuildValue* currentBuildValue = nullptr;
 
-  llvm::Optional<std::string> pendingResultPayload;
-
   std::atomic<bool> detachedCommandFinished{false};
   std::unique_ptr<core::CancellationDelegate> cancellationDelegate = nullptr;
 
@@ -1074,8 +1072,6 @@ class CAPIExternalCommand : public ExternalCommand {
                                       core::TaskInterface ti,
                                       QueueJobContext* job_context,
                                       llvm::Optional<ProcessCompletionFn> completionFn) override {
-    pendingResultPayload.reset();
-
     auto doneFn = [this, &system, ti, job_context, completionFn](ProcessStatus result) mutable {
       if (result != ProcessStatus::Succeeded) {
         // If the command did not succeed, there is no need to gather dependencies.
@@ -1217,10 +1213,19 @@ class CAPIExternalCommand : public ExternalCommand {
     SmallVector<FileInfo, 8> outputInfos;
     computeOutputInfos(system, ti, outputInfos);
 
-    llvm::Optional<std::string> payload = std::move(pendingResultPayload);
-    pendingResultPayload.reset();
-    if (payload.hasValue())
-      return BuildValue::makeSuccessfulCommandWithPayload(outputInfos, payload.getValue());
+    // Ask the client for a payload to persist with the result.
+    llb_data_t payload{};
+    if (cAPIDelegate.copy_result_payload &&
+        cAPIDelegate.copy_result_payload(cAPIDelegate.context,
+                                         (llb_buildsystem_command_t*)this,
+                                         &payload)) {
+      BuildValue result = BuildValue::makeSuccessfulCommandWithPayload(
+          outputInfos, StringRef((const char*)payload.data, payload.length));
+
+      // Release the client memory.
+      llb_data_destroy(&payload);
+      return result;
+    }
     return BuildValue::makeSuccessfulCommand(outputInfos);
   }
 
@@ -1271,11 +1276,6 @@ class CAPIExternalCommand : public ExternalCommand {
   }
   
 public:
-
-  void setResultPayload(StringRef payload) {
-    pendingResultPayload = payload.str();
-  }
-
   CAPIExternalCommand(StringRef name,
                       llb_buildsystem_external_command_delegate_t delegate)
       : ExternalCommand(name), cAPIDelegate(delegate) {
@@ -1625,13 +1625,6 @@ void llb_buildsystem_description_builder_set_perform_ownership_analysis(
     llb_buildsystem_description_builder_t* builder_p, bool value) {
   auto builder = (CAPIDescriptionBuilder*) builder_p;
   builder->getBuilder().setPerformOwnershipAnalysis(value);
-}
-
-void llb_buildsystem_external_command_set_result_payload(
-    llb_buildsystem_command_t* command_p, llb_data_t payload) {
-  auto command = (CAPIExternalCommand*) command_p;
-  command->setResultPayload(
-      StringRef((const char*)payload.data, payload.length));
 }
 
 llb_buildsystem_command_t*
