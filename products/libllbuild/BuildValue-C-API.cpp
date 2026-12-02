@@ -62,6 +62,8 @@ static llb_build_value_kind_t internalToPublicBuildValueKind(const BuildValue::K
       return llb_build_value_kind_filtered_directory_contents;
     case llbuild::buildsystem::BuildValue::Kind::SuccessfulCommandWithOutputSignature:
       return llb_build_value_kind_successful_command_with_output_signature;
+    case llbuild::buildsystem::BuildValue::Kind::SuccessfulCommandWithPayload:
+      return llb_build_value_kind_successful_command_with_payload;
   }
 }
 
@@ -265,4 +267,21 @@ llb_build_value *_Nonnull llb_build_value_make_successful_command_with_output_si
 
 llb_build_value_command_signature_t llb_build_value_get_output_signature(llb_build_value *_Nonnull value) {
   return ((CAPIBuildValue *)value)->getInternalBuildValue().getOutputSignature().value;
+}
+
+llb_build_value *_Nonnull llb_build_value_make_successful_command_with_payload(const llb_build_value_file_info_t *_Nonnull outputInfos, int32_t count_outputInfos, llb_data_t payload) {
+  std::vector<basic::FileInfo> info;
+  info.reserve(count_outputInfos);
+  for (int32_t index = 0; index < count_outputInfos; ++index) {
+    info.push_back(convertFileInfo(outputInfos[index]));
+  }
+  return reinterpret_cast<llb_build_value *>(new CAPIBuildValue(BuildValue::makeSuccessfulCommandWithPayload(ArrayRef<basic::FileInfo>(info.data(), count_outputInfos), StringRef((const char *)payload.data, payload.length))));
+}
+
+void llb_build_value_get_payload(llb_build_value *_Nonnull value, void *_Nullable context, void(*_Nonnull body)(void *_Nullable context, llb_data_t data)) {
+  StringRef payload = ((CAPIBuildValue *)value)->getInternalBuildValue().getPayload();
+  llb_data_t data;
+  data.length = payload.size();
+  data.data = (const uint8_t *)payload.data();
+  body(context, data);
 }

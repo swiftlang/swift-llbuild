@@ -996,6 +996,17 @@ llb_buildsystem_external_command_create(
     const llb_data_t* name,
     llb_buildsystem_external_command_delegate_t delegate);
 
+/// Provide an opaque, client-defined payload to attach to the result of the
+/// external command's current execution.
+///
+/// If the execution succeeds, the command's result is recorded as a
+/// \see llb_build_value_kind_successful_command_with_payload value carrying a
+/// copy of \p payload, which is provided back to the client when the result is
+/// later validated. The payload is discarded if the execution does not succeed.
+LLBUILD_EXPORT void
+llb_buildsystem_external_command_set_result_payload(
+    llb_buildsystem_command_t* command, llb_data_t payload);
+
 /// Get the name of the given command.
 ///
 /// \param key_out On return, contains a pointer to the name of the command.
