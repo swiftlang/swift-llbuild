@@ -1213,7 +1213,6 @@ class CAPIExternalCommand : public ExternalCommand {
     SmallVector<FileInfo, 8> outputInfos;
     computeOutputInfos(system, ti, outputInfos);
 
-    // Ask the client for a payload to persist with the result.
     llb_data_t payload{};
     if (cAPIDelegate.copy_result_payload &&
         cAPIDelegate.copy_result_payload(cAPIDelegate.context,
@@ -1222,7 +1221,6 @@ class CAPIExternalCommand : public ExternalCommand {
       BuildValue result = BuildValue::makeSuccessfulCommandWithPayload(
           outputInfos, StringRef((const char*)payload.data, payload.length));
 
-      // Release the client memory.
       llb_data_destroy(&payload);
       return result;
     }

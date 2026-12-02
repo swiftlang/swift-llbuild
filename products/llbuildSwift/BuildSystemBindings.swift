@@ -91,13 +91,6 @@ public struct BuildSystemCommandInterface {
     }
 
     /// Provides an opaque, client-defined payload to attach to the result of the command's current execution.
-    ///
-    /// If the execution succeeds, the result is recorded as a `BuildValue.SuccessfulCommandWithPayload` carrying the
-    /// payload, which is provided back to the command when its result is later validated (see
-    /// `ProducesCustomBuildValue.isResultValid`). The payload is discarded if the execution does not succeed, and is
-    /// only recorded for commands conforming to `ProducesCustomBuildValue`.
-    ///
-    /// Must only be called while the command is executing; the last call wins.
     public func setResultPayload(_ payload: [UInt8]) {
         _commandWrapper.pendingResultPayload = payload
     }
@@ -455,9 +448,6 @@ public extension ProducesCustomBuildValue {
 private final class CommandWrapper {
     let command: ExternalCommand
     var _command: Command
-
-    /// The payload the command set during its current execution (see `BuildSystemCommandInterface.setResultPayload`),
-    /// handed to llbuild if the execution succeeds.
     var pendingResultPayload: [UInt8]?
 
     init(command: ExternalCommand) {
