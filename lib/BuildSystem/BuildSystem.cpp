@@ -14,6 +14,7 @@
 #include "llbuild/BuildSystem/BuildSystemFrontend.h"
 
 #include "llbuild/Basic/CrossPlatformCompatibility.h"
+#include "llbuild/Basic/Defer.h"
 #include "llbuild/Basic/ExecutionQueue.h"
 #include "llbuild/Basic/FileInfo.h"
 #include "llbuild/Basic/FileSystem.h"
@@ -52,6 +53,7 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <thread>
 
 #ifdef _WIN32
 #include <Shlwapi.h>
@@ -2083,6 +2085,23 @@ llvm::Optional<BuildValue> BuildSystemImpl::build(BuildKey key) {
     error(getMainFilename(), "failed to raise open file limit");
     return None;
   }
+
+  // Precompute shell command signatures off the engine thread.
+  std::thread signatures;
+  std::atomic<bool> stopSignatures{false};
+  if (buildDescription && buildDescription->getCommands().size() >= 256) {
+    const BuildDescription& description = *buildDescription;
+    unsigned threadCount = std::min(8u, std::max(1u, std::thread::hardware_concurrency() / 2));
+    signatures = std::thread([&description, threadCount, &stopSignatures] {
+      precomputeCommandSignatures(description, threadCount, stopSignatures);
+    });
+  }
+  llbuild_defer {
+    if (signatures.joinable()) {
+      stopSignatures = true;
+      signatures.join();
+    }
+  };
 
   // Build the target.
   buildWasAborted = false;

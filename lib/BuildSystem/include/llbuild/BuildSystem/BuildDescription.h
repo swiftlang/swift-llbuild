@@ -22,6 +22,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -225,6 +226,12 @@ public:
   
   /// @}
 };
+
+/// Computes and caches, on up to \p threadCount threads, the signatures that
+/// depend only on \p description. Returns early if \p stop is set.
+void precomputeCommandSignatures(const BuildDescription& description,
+                                 unsigned threadCount,
+                                 const std::atomic<bool>& stop);
 
 }
 }
