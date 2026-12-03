@@ -82,17 +82,10 @@ public struct BuildSystemCommandInterface {
     // and each command will get a personalized instance of the command interface.
     private let _buildsystemInterface: OpaquePointer
     private let _taskInterface: llb_task_interface_t
-    private let _commandWrapper: CommandWrapper
 
-    fileprivate init(_ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t, commandWrapper: CommandWrapper) {
+    fileprivate init(_ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t) {
         _buildsystemInterface = buildsystemInterface
         _taskInterface = taskInterface
-        _commandWrapper = commandWrapper
-    }
-
-    /// Provides an opaque, client-defined payload to attach to the result of the command's current execution.
-    public func setResultPayload(_ payload: [UInt8]) {
-        _commandWrapper.pendingResultPayload = payload
     }
 
     /// Requests an input from the build system which will be provided to the command when it is available
@@ -218,12 +211,15 @@ private final class ToolWrapper {
             _delegate.is_result_valid_with_fallback = {
                 return BuildSystem.toCommandWrapper($0!).isResultValid($1!, $2!, $3!, $4!)
             }
+        } else {
+            _delegate.is_result_valid = nil
+            _delegate.is_result_valid_with_fallback = nil
+        }
+        if command is ProducesResultPayload {
             _delegate.copy_result_payload = {
                 return BuildSystem.toCommandWrapper($0!).copyResultPayload($1!, $2!)
             }
         } else {
-            _delegate.is_result_valid = nil
-            _delegate.is_result_valid_with_fallback = nil
             _delegate.copy_result_payload = nil
         }
         let shouldExecuteDetached = (command as? ExternalDetachedCommand)?.shouldExecuteDetached == true
@@ -391,6 +387,33 @@ public protocol ProducesCustomBuildValue: AnyObject {
     func isResultValid(_ command: Command, _ buildValue: BuildValue, _ fallback: @escaping (Command, BuildValue) -> Bool) -> Bool
 }
 
+/// The result of executing a command, with an optional payload to persist with a successful result.
+public struct CommandExecutionResult {
+    /// The result of the execution.
+    public var result: CommandResult
+
+    /// An opaque, client-defined payload to persist with the command's result if `result` is `.succeeded`, which is
+    /// provided back to the command (as a `BuildValue.SuccessfulCommandWithPayload`) when the result is later
+    /// validated. Ignored for any other result.
+    public var payload: [UInt8]?
+
+    public init(_ result: CommandResult, payload: [UInt8]? = nil) {
+        self.result = result
+        self.payload = payload
+    }
+}
+
+/// A command which validates its own results and can persist a payload with them, to use when validating them.
+public protocol ProducesResultPayload: ProducesCustomBuildValue {
+    /// Called to execute the command, used instead of `ExternalCommand.execute(_:_:_:)`.
+    ///
+    /// - command: A handle to the executing command.
+    /// - commandInterface: A handle to the build system's command interface.
+    /// - jobContext: A handle to opaque context of the executing job for spawning external processes.
+    /// - returns: The result of the execution, with an optional payload to persist with a successful result.
+    func executeProducingPayload(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult
+}
+
 public extension ProducesCustomBuildValue {
     func isResultValid(_ command: Command, _ buildValue: BuildValue, _ fallback: @escaping (Command, BuildValue) -> Bool) -> Bool {
         // This should default to the fallback, but instead we defer to ProducesCustomBuildValue.isResultValid(_:_:) for backward compatibility.
@@ -448,7 +471,7 @@ public extension ProducesCustomBuildValue {
 private final class CommandWrapper {
     let command: ExternalCommand
     var _command: Command
-    var pendingResultPayload: [UInt8]?
+    private var pendingResultPayload: [UInt8]?
 
     init(command: ExternalCommand) {
         self.command = command
@@ -526,7 +549,7 @@ private final class CommandWrapper {
     }
 
     func start(_: OpaquePointer, _ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t) {
-        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface, commandWrapper: self)
+        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
         return command.start(_command, commandInterface)
     }
 
@@ -536,13 +559,20 @@ private final class CommandWrapper {
             fatalError("Could not decode incoming build value.")
         }
 
-        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface, commandWrapper: self)
+        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
         return command.provideValue(_command, commandInterface, buildValue, inputID)
     }
 
     func executeCommand(_: OpaquePointer, _ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t, _ jobContext: OpaquePointer) -> CommandResult {
         pendingResultPayload = nil
-        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface, commandWrapper: self)
+        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
+        if let command = command as? ProducesResultPayload {
+            let execution = command.executeProducingPayload(_command, commandInterface, JobContext(jobContext))
+            if execution.result == .succeeded {
+                pendingResultPayload = execution.payload
+            }
+            return execution.result
+        }
         return command.execute(_command, commandInterface, JobContext(jobContext))
     }
 
@@ -554,8 +584,7 @@ private final class CommandWrapper {
         _ resultContext: UnsafeMutableRawPointer?,
         _ resultFn: @escaping (_ resultContext: UnsafeMutableRawPointer?, CommandResult, OpaquePointer?) -> ()
     ) {
-        pendingResultPayload = nil
-        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface, commandWrapper: self)
+        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
         func resultReceiver(_ result: CommandResult, value: BuildValue?) {
             if var value {
                 resultFn(resultContext, result, BuildValue.move(&value))
@@ -580,8 +609,7 @@ private final class CommandWrapper {
     }
 
     func executeCommand(_: OpaquePointer, _ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t, _ jobContext: OpaquePointer) -> BuildValue {
-        pendingResultPayload = nil
-        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface, commandWrapper: self)
+        let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
         return (command as! ProducesCustomBuildValue).execute(_command, commandInterface, JobContext(jobContext))
     }
 
