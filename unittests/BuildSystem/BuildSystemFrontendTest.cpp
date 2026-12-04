@@ -417,6 +417,206 @@ commands:
   }
 }
 
+/// A build file shaped like a target whose entry gate waits on the end gates
+/// of the targets it depends on. Each of those rebuilds whenever "base"
+/// changes, but a phony gate's virtual output never changes, so scanning
+/// "entry" never finds a reason for it to run. "middle" fails while the file
+/// "fail-middle" exists.
+static std::string entryGateBuildFile(bool scanInputsInParallel,
+                                      bool entryWaitsOnRight = true) {
+  std::string entryInputs = "\"<left-end>\", \"<middle-end>\"";
+  if (entryWaitsOnRight)
+    entryInputs += ", \"<right-end>\"";
+  std::string entryAttribute;
+  if (scanInputsInParallel)
+    entryAttribute = "        scan-inputs-in-parallel: true\n";
+  return std::string(R"END(
+client:
+    name: client
+
+targets:
+    "<all>": ["top"]
+
+commands:
+    top:
+        tool: shell
+        inputs: ["<entry>"]
+        outputs: ["top"]
+        args: touch top
+
+    entry:
+        tool: phony
+        inputs: [)END") +
+         entryInputs + R"END(]
+        outputs: ["<entry>"]
+)END" + entryAttribute +
+         R"END(
+    left-end:
+        tool: phony
+        inputs: ["left"]
+        outputs: ["<left-end>"]
+    left:
+        tool: shell
+        inputs: ["base"]
+        outputs: ["left"]
+        args: sleep 1 && touch left
+
+    middle-end:
+        tool: phony
+        inputs: ["middle"]
+        outputs: ["<middle-end>"]
+    middle:
+        tool: shell
+        inputs: ["base"]
+        outputs: ["middle"]
+        args: test ! -f fail-middle && sleep 1 && touch middle
+
+    right-end:
+        tool: phony
+        inputs: ["right"]
+        outputs: ["<right-end>"]
+    right:
+        tool: shell
+        inputs: ["base"]
+        outputs: ["right"]
+        args: sleep 1 && touch right
+
+    base:
+        tool: shell
+        outputs: ["base"]
+        args: touch base
+        always-out-of-date: true
+)END";
+}
+
+/// Where a trace line starting with `prefix` first appears in `trace`, or
+/// `std::string::npos`. End `prefix` with a newline to match a whole line.
+static size_t traceLinePosition(const std::string& trace, StringRef prefix) {
+  return ("\n" + trace).find(("\n" + prefix).str());
+}
+
+static size_t preparingPosition(const std::string& trace, StringRef command) {
+  return traceLinePosition(trace,
+                           ("commandPreparing: " + command + "\n").str());
+}
+
+static size_t finishedPosition(const std::string& trace, StringRef command) {
+  return traceLinePosition(trace, ("commandFinished: " + command + ": ").str());
+}
+
+TEST_F(BuildSystemFrontendTest, entryGateScanBuildsInputsOneAtATime) {
+  writeBuildFile(entryGateBuildFile(/*scanInputsInParallel=*/false));
+
+  {
+    TestBuildSystemFrontendDelegate delegate(sourceMgr);
+    BuildSystemFrontend frontend(delegate, invocation, createLocalFileSystem());
+    ASSERT_TRUE(frontend.build("<all>"));
+  }
+
+  {
+    TestBuildSystemFrontendDelegate delegate(sourceMgr);
+    BuildSystemFrontend frontend(delegate, invocation, createLocalFileSystem());
+    ASSERT_TRUE(frontend.build("<all>"));
+    auto trace = delegate.getTrace();
+    ASSERT_NE(std::string::npos, preparingPosition(trace, "right"));
+    EXPECT_LT(finishedPosition(trace, "left"),
+              preparingPosition(trace, "middle"));
+    EXPECT_LT(finishedPosition(trace, "middle"),
+              preparingPosition(trace, "right"));
+  }
+}
+
+TEST_F(BuildSystemFrontendTest,
+       entryGateScanInputsInParallelBuildsInputsConcurrently) {
+  writeBuildFile(entryGateBuildFile(/*scanInputsInParallel=*/true));
+
+  {
+    TestBuildSystemFrontendDelegate delegate(sourceMgr);
+    BuildSystemFrontend frontend(delegate, invocation, createLocalFileSystem());
+    ASSERT_TRUE(frontend.build("<all>"));
+  }
+
+  {
+    TestBuildSystemFrontendDelegate delegate(sourceMgr);
+    BuildSystemFrontend frontend(delegate, invocation, createLocalFileSystem());
+    ASSERT_TRUE(frontend.build("<all>"));
+    ASSERT_EQ(delegate.maxTaskParallism(),
+              std::min(3, (int)std::thread::hardware_concurrency()));
+    // Every input is prepared before any of them finishes, whatever the number
+    // of lanes.
+    auto trace = delegate.getTrace();
+    auto firstFinished = std::min({finishedPosition(trace, "left"),
+                                   finishedPosition(trace, "middle"),
+                                   finishedPosition(trace, "right")});
+    ASSERT_NE(std::string::npos, firstFinished);
+    for (auto command : {"left", "middle", "right"})
+      EXPECT_LT(preparingPosition(trace, command), firstFinished) << command;
+  }
+}
+
+TEST_F(BuildSystemFrontendTest,
+       entryGateScanInputsInParallelReportsFailedInput) {
+  writeBuildFile(entryGateBuildFile(/*scanInputsInParallel=*/true));
+
+  {
+    TestBuildSystemFrontendDelegate delegate(sourceMgr);
+    BuildSystemFrontend frontend(delegate, invocation, createLocalFileSystem());
+    ASSERT_TRUE(frontend.build("<all>"));
+  }
+
+  // An input that fails while the inputs build in parallel fails the build.
+  {
+    std::error_code ec;
+    raw_fd_ostream os(std::string(tempDir.str()) + "/fail-middle", ec,
+                      llvm::sys::fs::F_Text);
+    ASSERT_NO_ERROR(ec);
+  }
+  {
+    TestBuildSystemFrontendDelegate delegate(sourceMgr);
+    BuildSystemFrontend frontend(delegate, invocation, createLocalFileSystem());
+    ASSERT_FALSE(frontend.build("<all>"));
+    ASSERT_EQ(1u, delegate.getNumFailedCommands());
+    auto trace = delegate.getTrace();
+    ASSERT_NE(std::string::npos, finishedPosition(trace, "middle"));
+    EXPECT_LT(preparingPosition(trace, "right"),
+              finishedPosition(trace, "middle"));
+  }
+
+  // Once it is fixed, the next build succeeds.
+  ASSERT_FALSE(
+      llvm::sys::fs::remove(std::string(tempDir.str()) + "/fail-middle"));
+  {
+    TestBuildSystemFrontendDelegate delegate(sourceMgr);
+    BuildSystemFrontend frontend(delegate, invocation, createLocalFileSystem());
+    ASSERT_TRUE(frontend.build("<all>"));
+    ASSERT_EQ(0u, delegate.getNumFailedCommands());
+  }
+}
+
+TEST_F(BuildSystemFrontendTest,
+       entryGateScanInputsInParallelSkipsDroppedInput) {
+  writeBuildFile(entryGateBuildFile(/*scanInputsInParallel=*/true));
+
+  {
+    TestBuildSystemFrontendDelegate delegate(sourceMgr);
+    BuildSystemFrontend frontend(delegate, invocation, createLocalFileSystem());
+    ASSERT_TRUE(frontend.build("<all>"));
+  }
+
+  // Dropping "right" changes the signature of "entry", so the scan stops at the
+  // signature check before the parallel requests and "right" never builds.
+  writeBuildFile(entryGateBuildFile(/*scanInputsInParallel=*/true,
+                                    /*entryWaitsOnRight=*/false));
+  {
+    TestBuildSystemFrontendDelegate delegate(sourceMgr);
+    BuildSystemFrontend frontend(delegate, invocation, createLocalFileSystem());
+    ASSERT_TRUE(frontend.build("<all>"));
+    auto trace = delegate.getTrace();
+    EXPECT_NE(std::string::npos, preparingPosition(trace, "left"));
+    EXPECT_NE(std::string::npos, preparingPosition(trace, "middle"));
+    EXPECT_EQ(std::string::npos, preparingPosition(trace, "right"));
+  }
+}
 
 TEST_F(BuildSystemFrontendTest, missingShellArguments) {
   writeBuildFile(R"END(
