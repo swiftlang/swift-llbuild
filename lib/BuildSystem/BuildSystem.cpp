@@ -1695,7 +1695,8 @@ public:
 /// The rule for a command.
 ///
 /// Besides running the command, this lets the command decide which of its
-/// dependencies must be checked before it runs.
+/// dependencies must be checked before it runs, and whether its inputs are
+/// scanned in parallel.
 class CommandRule : public BuildSystemRule {
   Command& command;
 
@@ -1727,6 +1728,10 @@ public:
 
   bool mustCheckDependencyBeforeRunning(StringRef dependency) override {
     return command.mustCheckDependencyBeforeRunning(dependency);
+  }
+
+  bool scansInputsInParallel() const override {
+    return command.scansInputsInParallel();
   }
 };
 
@@ -2119,8 +2124,43 @@ bool BuildSystemImpl::build(StringRef target) {
 #pragma mark - PhonyTool implementation
 
 class PhonyCommand : public ExternalCommand {
+  /// Whether the inputs are scanned in parallel. Not part of the signature,
+  /// since it changes only when they build.
+  bool scanInputsInParallel = false;
+
 public:
   using ExternalCommand::ExternalCommand;
+
+  // Only phony commands accept scan-inputs-in-parallel, since gates are the
+  // only commands that need it.
+  virtual bool configureAttribute(const ConfigureContext& ctx, StringRef name,
+                                  StringRef value) override {
+    if (name == "scan-inputs-in-parallel") {
+      if (value != "true" && value != "false") {
+        ctx.error("invalid value: '" + value + "' for attribute '" + name +
+                  "'");
+        return false;
+      }
+      scanInputsInParallel = value == "true";
+    } else {
+      return ExternalCommand::configureAttribute(ctx, name, value);
+    }
+
+    return true;
+  }
+  virtual bool configureAttribute(const ConfigureContext& ctx, StringRef name,
+                                  ArrayRef<StringRef> values) override {
+    return ExternalCommand::configureAttribute(ctx, name, values);
+  }
+  virtual bool configureAttribute(
+      const ConfigureContext& ctx, StringRef name,
+      ArrayRef<std::pair<StringRef, StringRef>> values) override {
+    return ExternalCommand::configureAttribute(ctx, name, values);
+  }
+
+  virtual bool scansInputsInParallel() const override {
+    return scanInputsInParallel;
+  }
 
   virtual bool shouldShowStatus() override { return false; }
 
