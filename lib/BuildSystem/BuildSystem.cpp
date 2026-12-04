@@ -851,13 +851,11 @@ class ProducedDirectoryNodeTask : public Task {
   virtual void provideValue(TaskInterface ti, uintptr_t inputID,
                             const KeyType& key, const ValueType& valueData) override {
     if (inputID == 0) {
-      auto value = BuildValue::fromData(valueData);
-
       // Extract the node result from the command.
       assert(producingCommand);
 
       // NOTE: nodeResult only contains stat info of the directory, not its signature.
-      nodeResult = producingCommand->getResultForOutput(&node, value);
+      nodeResult = producingCommand->getResultForOutputFromData(&node, valueData);
 
       if (nodeResult.isExistingInput()) {
         // The external command must have produced the directory node.
