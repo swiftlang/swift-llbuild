@@ -83,8 +83,11 @@ class ExternalCommand : public Command {
   /// Whether a prior result has been found.
   bool hasPriorResult = false;
 
-  /// The index of each output in `outputs`, built when first needed.
+  /// The index of each output in `outputs`, built when first needed by a
+  /// command with more than 32 outputs.
   llvm::DenseMap<Node*, unsigned> outputIndices;
+  /// The number of `outputs` in `outputIndices`.
+  unsigned numIndexedOutputs = 0;
   std::mutex outputIndicesMutex;
 
   /// Get the index of \arg node in `outputs`, if it is one of them.

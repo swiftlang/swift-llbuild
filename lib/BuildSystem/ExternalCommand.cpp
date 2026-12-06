@@ -182,14 +182,20 @@ getResultForOutput(Node* node, const BuildValue& value) {
 }
   
 llvm::Optional<unsigned> ExternalCommand::getOutputIndex(Node* node) {
-  std::lock_guard<std::mutex> guard(outputIndicesMutex);
-  // Outputs are only ever appended, so the map is current while the sizes
-  // match.
-  if (outputIndices.size() != outputs.size()) {
-    outputIndices.clear();
-    for (unsigned i = 0, e = outputs.size(); i != e; ++i)
-      outputIndices.insert({outputs[i], i});
+  // The map costs about 1 KB per command and only pays off for commands with
+  // many outputs, so search small output lists directly.
+  if (outputs.size() <= 32) {
+    auto it = std::find(outputs.begin(), outputs.end(), node);
+    if (it == outputs.end())
+      return llvm::None;
+    return static_cast<unsigned>(it - outputs.begin());
   }
+
+  std::lock_guard<std::mutex> guard(outputIndicesMutex);
+  // Outputs don't change after configuration, so this indexes them on the
+  // first call. A duplicated output keeps its first index, as with std::find.
+  for (unsigned e = outputs.size(); numIndexedOutputs != e; ++numIndexedOutputs)
+    outputIndices.insert({outputs[numIndexedOutputs], numIndexedOutputs});
   auto it = outputIndices.find(node);
   if (it == outputIndices.end())
     return llvm::None;
