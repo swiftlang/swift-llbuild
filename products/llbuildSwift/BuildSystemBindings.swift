@@ -211,15 +211,12 @@ private final class ToolWrapper {
             _delegate.is_result_valid_with_fallback = {
                 return BuildSystem.toCommandWrapper($0!).isResultValid($1!, $2!, $3!, $4!)
             }
-        } else {
-            _delegate.is_result_valid = nil
-            _delegate.is_result_valid_with_fallback = nil
-        }
-        if command is ProducesResultPayload {
             _delegate.copy_result_payload = {
                 return BuildSystem.toCommandWrapper($0!).copyResultPayload($1!, $2!)
             }
         } else {
+            _delegate.is_result_valid = nil
+            _delegate.is_result_valid_with_fallback = nil
             _delegate.copy_result_payload = nil
         }
         let shouldExecuteDetached = (command as? ExternalDetachedCommand)?.shouldExecuteDetached == true
@@ -385,33 +382,21 @@ public protocol ProducesCustomBuildValue: AnyObject {
     /// - buildValue: The most recently computed build value.
     /// - fallback: The default implementation: llbuild::buildsystem::ExternalCommand::isResultValid().
     func isResultValid(_ command: Command, _ buildValue: BuildValue, _ fallback: @escaping (Command, BuildValue) -> Bool) -> Bool
+
+    /// Called to execute the command, returning a payload to persist with a successful result. Return nil to use
+    /// `ExternalCommand.execute(_:_:_:)` instead.
+    func executeProducingPayload(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult?
 }
 
-/// The result of executing a command, with an optional payload to persist with a successful result.
 public struct CommandExecutionResult {
-    /// The result of the execution.
-    public var result: CommandResult
 
-    /// An opaque, client-defined payload to persist with the command's result if `result` is `.succeeded`, which is
-    /// provided back to the command (as a `BuildValue.SuccessfulCommandWithPayload`) when the result is later
-    /// validated. Ignored for any other result.
+    public var result: CommandResult
     public var payload: [UInt8]?
 
     public init(_ result: CommandResult, payload: [UInt8]? = nil) {
         self.result = result
         self.payload = payload
     }
-}
-
-/// A command which validates its own results and can persist a payload with them, to use when validating them.
-public protocol ProducesResultPayload: ProducesCustomBuildValue {
-    /// Called to execute the command, used instead of `ExternalCommand.execute(_:_:_:)`.
-    ///
-    /// - command: A handle to the executing command.
-    /// - commandInterface: A handle to the build system's command interface.
-    /// - jobContext: A handle to opaque context of the executing job for spawning external processes.
-    /// - returns: The result of the execution, with an optional payload to persist with a successful result.
-    func executeProducingPayload(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult
 }
 
 public extension ProducesCustomBuildValue {
@@ -464,6 +449,10 @@ public extension ProducesCustomBuildValue {
     
     func execute(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> BuildValue {
         execute(command, commandInterface)
+    }
+
+    func executeProducingPayload(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult? {
+        nil
     }
 }
 
@@ -566,8 +555,7 @@ private final class CommandWrapper {
     func executeCommand(_: OpaquePointer, _ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t, _ jobContext: OpaquePointer) -> CommandResult {
         pendingResultPayload = nil
         let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
-        if let command = command as? ProducesResultPayload {
-            let execution = command.executeProducingPayload(_command, commandInterface, JobContext(jobContext))
+        if let execution = (command as? ProducesCustomBuildValue)?.executeProducingPayload(_command, commandInterface, JobContext(jobContext)) {
             if execution.result == .succeeded {
                 pendingResultPayload = execution.payload
             }

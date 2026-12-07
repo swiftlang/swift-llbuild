@@ -495,7 +495,7 @@ commands:
         let buildFile = makeTemporaryFile(basicBuildManifest)
         let databaseFile = makeTemporaryFile()
 
-        class PayloadCommand: ExternalCommand, ProducesResultPayload {
+        class PayloadCommand: ExternalCommand, ProducesCustomBuildValue {
             var payload: [UInt8]
             var succeed = true
             private(set) var executed = false
@@ -509,7 +509,7 @@ commands:
                 return []
             }
 
-            func executeProducingPayload(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult {
+            func executeProducingPayload(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult? {
                 executed = true
                 return CommandExecutionResult(succeed ? .succeeded : .failed, payload: payload)
             }
