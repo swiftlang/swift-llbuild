@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@7211b7c8077ea37d8641b6271f6a365a22a5fbfa  # v4
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4
         with:
           languages: actions
           build-mode: none
