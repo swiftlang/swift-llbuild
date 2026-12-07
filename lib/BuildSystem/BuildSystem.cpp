@@ -2131,8 +2131,6 @@ class PhonyCommand : public ExternalCommand {
 public:
   using ExternalCommand::ExternalCommand;
 
-  // Only phony commands accept scan-inputs-in-parallel, since gates are the
-  // only commands that need it.
   virtual bool configureAttribute(const ConfigureContext& ctx, StringRef name,
                                   StringRef value) override {
     if (name == "scan-inputs-in-parallel") {
