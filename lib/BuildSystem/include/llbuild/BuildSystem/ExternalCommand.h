@@ -19,10 +19,12 @@
 #include "llbuild/BuildSystem/BuildValue.h"
 #include "llbuild/BuildSystem/Command.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/Optional.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -80,6 +82,16 @@ class ExternalCommand : public Command {
 
   /// Whether a prior result has been found.
   bool hasPriorResult = false;
+
+  /// The index of each output in `outputs`, built when first needed by a
+  /// command with more than 32 outputs.
+  llvm::DenseMap<Node*, unsigned> outputIndices;
+  /// The number of `outputs` in `outputIndices`.
+  unsigned numIndexedOutputs = 0;
+  std::mutex outputIndicesMutex;
+
+  /// Get the index of \arg node in `outputs`, if it is one of them.
+  llvm::Optional<unsigned> getOutputIndex(Node* node);
   
   /// Check if it is legal to only update the result (versus rerunning)
   /// because the outputs are newer than all of the inputs.
@@ -135,6 +147,9 @@ public:
 
   virtual BuildValue getResultForOutput(Node* node,
                                         const BuildValue& value) override;
+
+  virtual BuildValue getResultForOutputFromData(
+      Node* node, const core::ValueType& value) override;
   
   virtual bool isResultValid(BuildSystem&, const BuildValue& value) override;
 
