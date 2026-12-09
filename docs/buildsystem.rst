@@ -434,7 +434,19 @@ Phony Tool
 A dummy tool, used for imposing ordering and grouping between input and output
 nodes.
 
-No attributes are supported other than the common keys.
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Name
+     - Description
+
+   * - scan-inputs-in-parallel
+     - A boolean value, indicating whether an incremental build requests all of
+       the command's inputs as soon as it starts checking whether the command
+       needs to run, so that they build concurrently instead of one at a time.
+       Only use it when the inputs don't need to be built in the order they're
+       listed. It doesn't change the command's signature. The default is false.
 
 Mkdir Tool
 ----------

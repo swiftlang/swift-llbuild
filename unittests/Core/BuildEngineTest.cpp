@@ -871,6 +871,260 @@ TEST(BuildEngineTest, dependencyCheckedBeforeRunningWhenUnchanged) {
             f.outputRunReasons());
 }
 
+namespace scan_inputs_in_parallel {
+
+/// A rule that records when the engine creates its task and when the task
+/// computes, so a test can tell whether a dependency started before the ones
+/// scanned ahead of it finished.
+class RecordingRule : public Rule {
+  SimpleTask::InputListingFnType listInputs;
+  std::vector<std::string>& events;
+  SimpleTask::ComputeFnType compute;
+  bool scanInputsInParallel;
+  bool valid;
+
+public:
+  RecordingRule(const KeyType& key, SimpleTask::InputListingFnType listInputs,
+                std::vector<std::string>& events,
+                SimpleTask::ComputeFnType compute,
+                bool scansInputsInParallel = false, bool valid = true)
+      : Rule(key), listInputs(listInputs), events(events), compute(compute),
+        scanInputsInParallel(scansInputsInParallel), valid(valid) {}
+
+  Task* createTask(BuildEngine&) override {
+    events.push_back("start " + key.str());
+    return new SimpleTask(listInputs, [this](const std::vector<int>& values) {
+      events.push_back("done " + key.str());
+      return compute(values);
+    });
+  }
+
+  bool isResultValid(BuildEngine&, const ValueType&) override { return valid; }
+
+  bool scansInputsInParallel() const override { return scanInputsInParallel; }
+};
+
+static SimpleTask::InputListingFnType inputsOf(std::vector<KeyType> keys) {
+  return [keys] { return keys; };
+}
+
+static SimpleTask::ComputeFnType constant(int value) {
+  return [value](const std::vector<int>&) { return value; };
+}
+
+/// The number of tasks started before the first one computed.
+static size_t startedBeforeFirstDone(const std::vector<std::string>& events) {
+  size_t count = 0;
+  for (const auto& event : events) {
+    if (StringRef(event).startswith("done "))
+      break;
+    ++count;
+  }
+  return count;
+}
+
+static std::vector<std::string> sorted(std::vector<std::string> events) {
+  std::sort(events.begin(), events.end());
+  return events;
+}
+
+/// The sorted events of "left", "middle" and "right" each running once.
+static std::vector<std::string> eachInputRanOnce() {
+  return {"done left",  "done middle",  "done right",
+          "start left", "start middle", "start right"};
+}
+
+/// An engine with a "base" rule, which the tests' other rules depend on.
+struct EngineWithBase {
+  std::vector<std::string> events;
+  SimpleBuildEngineDelegate delegate;
+  core::BuildEngine engine{delegate};
+  int baseValue = 1;
+
+  EngineWithBase() {
+    engine.addRule(std::unique_ptr<core::Rule>(new SimpleRule(
+        "base", {},
+        [this](const std::vector<int>&) { return baseValue; },
+        [this](const ValueType& value) {
+          return baseValue == intFromValue(value);
+        })));
+  }
+
+  /// Adds a recording rule that requests `inputs` and computes `value`.
+  void addRule(const KeyType& key, std::vector<KeyType> inputs, int value,
+               bool scansInputsInParallel = false) {
+    engine.addRule(std::unique_ptr<core::Rule>(
+        new RecordingRule(key, inputsOf(inputs), events, constant(value),
+                          scansInputsInParallel)));
+  }
+};
+
+/// Models a target's entry gate: "gate" orders "top" after "left", "middle"
+/// and "right", which all rebuild when "base" changes but keep their values,
+/// so scanning "gate" never finds a reason for it to run.
+struct Fixture : EngineWithBase {
+  int leftValue = 2;
+
+  explicit Fixture(bool scansInputsInParallel) {
+    engine.addRule(std::unique_ptr<core::Rule>(new RecordingRule(
+        "left", inputsOf({"base"}), events,
+        [this](const std::vector<int>&) { return leftValue; })));
+    addRule("middle", {"base"}, 3);
+    addRule("right", {"base"}, 4);
+    addRule("gate", {"left", "middle", "right"}, 0, scansInputsInParallel);
+    addRule("top", {"gate"}, 0);
+
+    EXPECT_EQ(0, intFromValue(engine.build("top")));
+    events.clear();
+  }
+};
+
+} // namespace scan_inputs_in_parallel
+
+TEST(BuildEngineTest, dependenciesScannedOneAtATimeByDefault) {
+  scan_inputs_in_parallel::Fixture f(/*scansInputsInParallel=*/false);
+
+  f.baseValue = 10;
+  EXPECT_EQ(0, intFromValue(f.engine.build("top")));
+  EXPECT_EQ(
+      std::vector<std::string>({"start left", "done left", "start middle",
+                                "done middle", "start right", "done right"}),
+      f.events);
+}
+
+TEST(BuildEngineTest, dependenciesScannedInParallelWhenRuleOptsIn) {
+  scan_inputs_in_parallel::Fixture f(/*scansInputsInParallel=*/true);
+
+  // All three start before any of them is done, and "gate" still doesn't run.
+  f.baseValue = 10;
+  EXPECT_EQ(0, intFromValue(f.engine.build("top")));
+  EXPECT_EQ(3U, scan_inputs_in_parallel::startedBeforeFirstDone(f.events));
+  EXPECT_EQ(scan_inputs_in_parallel::eachInputRanOnce(),
+            scan_inputs_in_parallel::sorted(f.events));
+
+  // The next build is a null build.
+  f.events.clear();
+  EXPECT_EQ(0, intFromValue(f.engine.build("top")));
+  EXPECT_EQ(std::vector<std::string>(), f.events);
+}
+
+TEST(BuildEngineTest,
+     dependenciesScannedInParallelBuildOnceWhenRuleNeedsToRun) {
+  // When a dependency's value changes, "gate" runs and requests the
+  // dependencies that were already requested for it; none builds twice.
+  scan_inputs_in_parallel::Fixture f(/*scansInputsInParallel=*/true);
+
+  f.baseValue = 10;
+  f.leftValue = 20;
+  EXPECT_EQ(0, intFromValue(f.engine.build("top")));
+  EXPECT_EQ(3U, scan_inputs_in_parallel::startedBeforeFirstDone(f.events));
+  EXPECT_EQ(std::vector<std::string>({"done gate", "done left", "done middle",
+                                      "done right", "start gate", "start left",
+                                      "start middle", "start right"}),
+            scan_inputs_in_parallel::sorted(f.events));
+
+  f.events.clear();
+  EXPECT_EQ(0, intFromValue(f.engine.build("top")));
+  EXPECT_EQ(std::vector<std::string>(), f.events);
+}
+
+TEST(BuildEngineTest, dependenciesNotRequestedEarlyWhenResultIsInvalid) {
+  // "gate" reruns without a scan, so "right", which it no longer lists, isn't
+  // requested even though "base" changed.
+  scan_inputs_in_parallel::EngineWithBase f;
+  bool listsRight = true;
+  f.addRule("left", {"base"}, 2);
+  f.addRule("middle", {"base"}, 3);
+  f.addRule("right", {"base"}, 4);
+  f.engine.addRule(std::unique_ptr<core::Rule>(
+      new scan_inputs_in_parallel::RecordingRule(
+          "gate",
+          [&listsRight]() -> std::vector<KeyType> {
+            if (listsRight)
+              return {"left", "middle", "right"};
+            return {"left", "middle"};
+          },
+          f.events, scan_inputs_in_parallel::constant(0),
+          /*scansInputsInParallel=*/true, /*valid=*/false)));
+  EXPECT_EQ(0, intFromValue(f.engine.build("gate")));
+
+  listsRight = false;
+  f.baseValue = 10;
+  f.events.clear();
+  EXPECT_EQ(0, intFromValue(f.engine.build("gate")));
+  EXPECT_EQ(std::vector<std::string>({"done gate", "done left", "done middle",
+                                      "start gate", "start left",
+                                      "start middle"}),
+            scan_inputs_in_parallel::sorted(f.events));
+}
+
+TEST(BuildEngineTest, cycleThroughDependencyScannedInParallelIsReported) {
+  // On the second build "loop-back" reruns and asks for "gate" while "gate" is
+  // being scanned, so "gate" -> "right" -> "loop-back" -> "gate" is a cycle.
+  for (bool scansInputsInParallel : {false, true}) {
+    scan_inputs_in_parallel::EngineWithBase f;
+    unsigned iteration = 0;
+    f.addRule("top", {"gate"}, 1);
+    f.addRule("gate", {"left", "right"}, 0, scansInputsInParallel);
+    f.addRule("left", {}, 2);
+    f.addRule("right", {"loop-back"}, 3);
+    f.engine.addRule(
+        std::unique_ptr<core::Rule>(new scan_inputs_in_parallel::RecordingRule(
+            "loop-back",
+            [&iteration]() -> std::vector<KeyType> {
+              if (iteration == 0)
+                return {};
+              return {"gate"};
+            },
+            f.events, scan_inputs_in_parallel::constant(4),
+            /*scansInputsInParallel=*/false,
+            /*valid=*/false)));
+
+    EXPECT_EQ(1, intFromValue(f.engine.build("top"))) << scansInputsInParallel;
+    EXPECT_EQ(std::vector<std::string>(), f.delegate.cycle)
+        << scansInputsInParallel;
+
+    iteration = 1;
+    EXPECT_EQ(ValueType{}, f.engine.build("top")) << scansInputsInParallel;
+    EXPECT_EQ(
+        std::vector<std::string>({"top", "gate", "right", "loop-back", "gate"}),
+        f.delegate.cycle)
+        << scansInputsInParallel;
+
+    f.delegate.cycle.clear();
+    f.delegate.resolveCycle = true;
+    EXPECT_EQ(1, intFromValue(f.engine.build("top"))) << scansInputsInParallel;
+    EXPECT_EQ(std::vector<std::string>(), f.delegate.cycle)
+        << scansInputsInParallel;
+  }
+}
+
+TEST(BuildEngineTest, dependencyOfRuleScanningInputsInParallelScansInOrder) {
+  // "end" doesn't opt in, so "task" still waits for "entry" to be available,
+  // the way a target's tasks wait for its entry gate.
+  scan_inputs_in_parallel::EngineWithBase f;
+  for (auto key : {"entry", "task", "other"})
+    f.addRule(key, {"base"}, 2);
+  f.addRule("end", {"entry", "task"}, 0);
+  f.addRule("gate", {"end", "other"}, 0, /*scansInputsInParallel=*/true);
+  f.addRule("top", {"gate"}, 1);
+  EXPECT_EQ(1, intFromValue(f.engine.build("top")));
+
+  f.events.clear();
+  f.baseValue = 10;
+  EXPECT_EQ(1, intFromValue(f.engine.build("top")));
+  auto position = [&](StringRef event) {
+    return std::find(f.events.begin(), f.events.end(), event) -
+           f.events.begin();
+  };
+  EXPECT_LT(position("start other"), position("done entry"));
+  EXPECT_LT(position("done entry"), position("start task"));
+  EXPECT_EQ(
+      std::vector<std::string>({"done entry", "done other", "done task",
+                                "start entry", "start other", "start task"}),
+      scan_inputs_in_parallel::sorted(f.events));
+}
+
 TEST(BuildEngineTest, unchangedOutputs) {
   // Check building with unchanged outputs.
   std::vector<std::string> builtKeys;
