@@ -491,6 +491,97 @@ commands:
         XCTAssertEqual(maincommandResult.value, BuildValue.SuccessfulCommand(outputInfos: [fileInfo]))
     }
 
+    func testCommandResultPayload() throws {
+        let buildFile = makeTemporaryFile(basicBuildManifest)
+        let databaseFile = makeTemporaryFile()
+
+        class PayloadCommand: ExternalCommand, ProducesCustomBuildValue {
+            var payload: [UInt8]
+            var succeed = true
+            private(set) var executed = false
+            private(set) var validatedPayloads: [[UInt8]?] = []
+
+            init(payload: [UInt8]) {
+                self.payload = payload
+            }
+
+            func getSignature(_ command: Command) -> [UInt8] {
+                return []
+            }
+
+            func executeWithResult(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult {
+                executed = true
+                return CommandExecutionResult(succeed ? .succeeded : .failed, payload: payload)
+            }
+
+            func execute(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> BuildValue {
+                // Defer to the regular execute path.
+                return BuildValue.Invalid()
+            }
+
+            func isResultValid(_ command: Command, _ buildValue: BuildValue) -> Bool {
+                return false
+            }
+
+            func isResultValid(_ command: Command, _ buildValue: BuildValue, _ fallback: @escaping (Command, BuildValue) -> Bool) -> Bool {
+                let payload = (buildValue as? BuildValue.SuccessfulCommandWithPayload)?.payload
+                validatedPayloads.append(payload)
+                return fallback(command, buildValue) && payload == self.payload
+            }
+
+            func reset() {
+                executed = false
+                validatedPayloads = []
+            }
+        }
+
+        let command = PayloadCommand(payload: [0, 1, 2, 0, 255])
+        let buildSystem = TestBuildSystem(
+            buildFile: buildFile,
+            databaseFile: databaseFile,
+            expectedCommands: ["maincommand": command]
+        )
+
+        buildSystem.run(target: "all")
+        XCTAssertTrue(command.executed)
+        XCTAssertEqual(command.validatedPayloads, [])
+
+        command.reset()
+
+        buildSystem.run(target: "all")
+        XCTAssertFalse(command.executed, "command executed on null build")
+        XCTAssertEqual(command.validatedPayloads, [[0, 1, 2, 0, 255]])
+
+        do {
+            let db = try BuildDB(path: databaseFile, clientSchemaVersion: 9)
+            let result = try XCTUnwrap(try db.lookupRuleResult(buildKey: BuildKey.Command(name: "maincommand")))
+            let value = try XCTUnwrap(result.value as? BuildValue.SuccessfulCommandWithPayload)
+            XCTAssertEqual(value.payload, [0, 1, 2, 0, 255])
+        }
+
+        command.reset()
+
+        command.payload = [42]
+        buildSystem.run(target: "all")
+        XCTAssertTrue(command.executed)
+        command.reset()
+        buildSystem.run(target: "all")
+        XCTAssertFalse(command.executed, "command executed on null build")
+        XCTAssertEqual(command.validatedPayloads, [[42]])
+
+        command.reset()
+      
+        command.payload = [7]
+        command.succeed = false
+        buildSystem.runNotSuccessful(target: "all")
+        XCTAssertTrue(command.executed)
+        do {
+            let db = try BuildDB(path: databaseFile, clientSchemaVersion: 9)
+            let result = try XCTUnwrap(try db.lookupRuleResult(buildKey: BuildKey.Command(name: "maincommand")))
+            XCTAssertNil(result.value as? BuildValue.SuccessfulCommandWithPayload)
+        }
+    }
+
     func testDetachedCommand() {
         let buildFile = makeTemporaryFile(basicBuildManifest)
         let databaseFile = makeTemporaryFile()

@@ -79,6 +79,9 @@ typedef enum LLBUILD_ENUM_ATTRIBUTES {
 
   /// A value produced by a successful command with an output signature.
   llb_build_value_kind_successful_command_with_output_signature LLBUILD_SWIFT_NAME(successfulCommandWithOutputSignature) = 17,
+
+  /// A value produced by a successful command which also carries a client-defined payload.
+  llb_build_value_kind_successful_command_with_payload LLBUILD_SWIFT_NAME(successfulCommandWithPayload) = 18,
   
 } llb_build_value_kind_t LLBUILD_SWIFT_NAME(BuildValueKind);
 
@@ -172,6 +175,14 @@ LLBUILD_EXPORT llb_build_value * llb_build_value_make_filtered_directory_content
 // Successful Command With Output Signature
 LLBUILD_EXPORT llb_build_value * llb_build_value_make_successful_command_with_output_signature(const llb_build_value_file_info_t * outputInfos, int32_t count_outputInfos, llb_build_value_command_signature_t signature);
 LLBUILD_EXPORT llb_build_value_command_signature_t llb_build_value_get_output_signature(llb_build_value * value);
+
+/// Create a build value for a successful command carrying an opaque, client-defined payload.
+/// The payload bytes are copied.
+LLBUILD_EXPORT llb_build_value * llb_build_value_make_successful_command_with_payload(const llb_build_value_file_info_t * outputInfos, int32_t count_outputInfos, llb_data_t payload);
+
+/// Provides the payload of a successful-command-with-payload build value. The data passed to the
+/// callback is only valid for the duration of the call.
+LLBUILD_EXPORT void llb_build_value_get_payload(llb_build_value * value, void *_Nullable context, void(* body)(void *_Nullable context, llb_data_t data));
 
 LLBUILD_ASSUME_NONNULL_END
 
