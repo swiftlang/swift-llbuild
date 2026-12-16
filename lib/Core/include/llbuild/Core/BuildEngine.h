@@ -386,6 +386,21 @@ public:
   virtual bool mustCheckDependencyBeforeRunning(llvm::StringRef dependency) {
     return false;
   }
+
+  /// Whether all of this rule's inputs are requested as soon as its scan
+  /// starts, instead of one at a time.
+  ///
+  /// Normally the engine scans a rule's inputs in order and only requests the
+  /// next one once the current one is available. A rule which returns true
+  /// here still has its inputs checked in that order, with the same result,
+  /// but they build concurrently, and an input's own scan doesn't wait for the
+  /// inputs before it.
+  ///
+  /// Only return true for a rule whose task always requests the same inputs,
+  /// so that every recorded dependency is built in this build whether or not
+  /// the rule needs to run, and whose inputs don't rely on being scanned after
+  /// the ones before them.
+  virtual bool scansInputsInParallel() const { return false; }
 };
 
 /// Delegate interface for use with the build engine.

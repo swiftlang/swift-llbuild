@@ -84,3 +84,9 @@ concurrent scan indicates the task should rerun because **B** has changed, it is
 not necessarily true that **B** itself should rerun (because the task may no
 longer request **B** as an input). The current implementation side-steps this
 problem by scanning dependencies one at a time.
+
+A rule whose task always requests the same inputs doesn't have this problem,
+since every input it recorded is built in this build whether or not the rule
+reruns. Such a rule can opt in to having all of its inputs requested at once;
+see ``Rule::scansInputsInParallel()`` for the details. The build system offers
+this for phony commands through the ``scan-inputs-in-parallel`` attribute.

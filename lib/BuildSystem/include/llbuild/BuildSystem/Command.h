@@ -171,6 +171,11 @@ public:
     return false;
   }
 
+  /// Whether this command's inputs are scanned in parallel.
+  ///
+  /// \see core::Rule::scansInputsInParallel().
+  virtual bool scansInputsInParallel() const { return false; }
+
   virtual void start(BuildSystem& system, core::TaskInterface ti) = 0;
 
   virtual void providePriorValue(BuildSystem& system, core::TaskInterface ti,
