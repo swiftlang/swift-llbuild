@@ -1,5 +1,6 @@
 add_llbuild_unittest(BuildSystemTests
   BuildDescriptionBuilderTest.cpp
+  BuildFileJSONTest.cpp
   BuildDescriptionLoadPerfTest.cpp
   BuildSystemFrontendTest.cpp
   BuildSystemTaskTests.cpp
