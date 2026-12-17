@@ -578,8 +578,8 @@ TEST(BuildDescriptionBuilderTest, ownershipAnalysisIsOptional) {
 // `signaturesAgree`. These run a real build instead and check the effect on
 // disk, which for `mkdir` and `symlink` is the stronger assertion anyway.
 
-/// A `phony` command carries no attributes -- only its edges -- so what there is
-/// to test is that ordering flows through it. "make-b" depends on the gate, the
+/// A `phony` command does nothing but order its edges, so what there is to test
+/// is that ordering flows through it. "make-b" depends on the gate, the
 /// gate depends on <a>, and only "make-a" can produce <a>.
 TEST(BuildDescriptionBuilderTest, executesThroughAPhonyGate) {
   TmpDir tempDir(__func__);
@@ -635,7 +635,7 @@ TEST(BuildDescriptionBuilderTest, executesThroughAPhonyGate) {
   EXPECT_FALSE(fs->getFileInfo(chain.bPath).isMissing());
 }
 
-/// `mkdir` takes no attributes either; its output node names the directory.
+/// `mkdir` takes no attributes; its output node names the directory.
 TEST(BuildDescriptionBuilderTest, executesMkdir) {
   TmpDir tempDir(__func__);
 
@@ -680,8 +680,8 @@ TEST(BuildDescriptionBuilderTest, executesMkdir) {
   EXPECT_TRUE(sys::fs::is_directory(innerPath));
 }
 
-/// `symlink` is the one builtin here that takes an attribute: `contents` is the
-/// link target, which is written verbatim and never resolved.
+/// `symlink` takes a `contents` attribute, the link target, which is written
+/// verbatim and never resolved.
 TEST(BuildDescriptionBuilderTest, executesSymlink) {
   TmpDir tempDir(__func__);
 
@@ -844,4 +844,121 @@ TEST(BuildDescriptionBuilderTest, rejectsInvalidCheckDirectoryDependenciesValue)
   EXPECT_NE(std::string::npos, delegate.errors[0].find("invalid value"));
 }
 
+/// `scan-inputs-in-parallel` asks for a phony command's inputs to be scanned
+/// in parallel, and doesn't change its signature.
+TEST(BuildDescriptionBuilderTest, scanInputsInParallel) {
+  struct Gate {
+    bool scansInputsInParallel = false;
+    CommandSignature signature;
+  };
+  auto loadGate = [](const char* value) {
+    Gate result;
+    MockBuildSystemDelegate delegate;
+    BuildSystem system(delegate, createLocalFileSystem());
+    EXPECT_TRUE(system.loadDescription(
+        [&](BuildDescriptionBuilder& builder) {
+          auto ctx = builder.getContext();
+          StringRef inputs[] = {"<a>", "<b>"};
+          StringRef outputs[] = {"<gate>"};
+          auto gate = builder.createCommand("Gate", "phony");
+          if (!gate)
+            return false;
+          builder.configureCommandInputs(*gate, inputs, ctx);
+          builder.configureCommandOutputs(*gate, outputs, ctx);
+          if (value && !builder.configureCommandAttribute(
+                           *gate, "scan-inputs-in-parallel", value, ctx))
+            return false;
+          result = {gate->scansInputsInParallel(), gate->getSignature()};
+          builder.addCommand("Gate", std::move(gate));
+          return true;
+        },
+        "<in-memory>"));
+    EXPECT_EQ(std::vector<std::string>(), delegate.getMessages());
+    return result;
+  };
+  auto on = loadGate("true");
+  auto off = loadGate("false");
+  auto unset = loadGate(nullptr);
+  EXPECT_TRUE(on.scansInputsInParallel);
+  EXPECT_FALSE(off.scansInputsInParallel);
+  EXPECT_FALSE(unset.scansInputsInParallel);
+
+  // Turning it on only changes when the inputs build, so it must not change
+  // the signature and force the command to rerun.
+  EXPECT_EQ(unset.signature, on.signature);
+  EXPECT_EQ(unset.signature, off.signature);
+}
+
+/// The attribute is a boolean; anything else is reported.
+TEST(BuildDescriptionBuilderTest, rejectsInvalidScanInputsInParallelValue) {
+  MockBuildSystemDelegate delegate;
+  BuildSystem system(delegate, createLocalFileSystem());
+
+  EXPECT_TRUE(system.loadDescription(
+      [&](BuildDescriptionBuilder& builder) {
+        auto gate = builder.createCommand("Gate", "phony");
+        if (!gate)
+          return false;
+        EXPECT_FALSE(builder.configureCommandAttribute(
+            *gate, "scan-inputs-in-parallel", "yes", builder.getContext()));
+        return true;
+      },
+      "<in-memory>"));
+  auto messages = delegate.getMessages();
+  ASSERT_EQ(1U, messages.size());
+  EXPECT_NE(std::string::npos, messages[0].find("invalid value"));
+}
+
+/// The attribute is limited to phony commands, so the other builtin tools
+/// reject it.
+TEST(BuildDescriptionBuilderTest, scanInputsInParallelIsOnlyForPhonyCommands) {
+  for (auto tool : {"shell", "mkdir", "symlink", "stale-file-removal"}) {
+    MockBuildSystemDelegate delegate;
+    BuildSystem system(delegate, createLocalFileSystem());
+
+    EXPECT_TRUE(system.loadDescription(
+        [&](BuildDescriptionBuilder& builder) {
+          auto command = builder.createCommand("Cmd", tool);
+          if (!command)
+            return false;
+          EXPECT_FALSE(builder.configureCommandAttribute(
+              *command, "scan-inputs-in-parallel", "true",
+              builder.getContext()))
+              << tool;
+          return true;
+        },
+        "<in-memory>"))
+        << tool;
+    auto messages = delegate.getMessages();
+    ASSERT_EQ(1U, messages.size()) << tool;
+    EXPECT_NE(std::string::npos, messages[0].find("unexpected attribute"))
+        << tool;
+  }
+}
+
+/// A phony command accepts the attributes of every external command.
+TEST(BuildDescriptionBuilderTest,
+     phonyCommandAcceptsExternalCommandAttributes) {
+  MockBuildSystemDelegate delegate;
+  BuildSystem system(delegate, createLocalFileSystem());
+
+  EXPECT_TRUE(system.loadDescription(
+      [&](BuildDescriptionBuilder& builder) {
+        auto ctx = builder.getContext();
+        auto gate = builder.createCommand("Gate", "phony");
+        if (!gate)
+          return false;
+        EXPECT_TRUE(builder.configureCommandAttribute(
+            *gate, "always-out-of-date", "true", ctx));
+        EXPECT_TRUE(builder.configureCommandAttribute(
+            *gate, "repair-via-ownership-analysis", "true", ctx));
+        EXPECT_FALSE(builder.configureCommandAttribute(
+            *gate, "no-such-attribute", "true", ctx));
+        return true;
+      },
+      "<in-memory>"));
+  auto messages = delegate.getMessages();
+  ASSERT_EQ(1U, messages.size());
+  EXPECT_NE(std::string::npos, messages[0].find("unexpected attribute"));
+}
 }

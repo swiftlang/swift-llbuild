@@ -516,6 +516,17 @@ private:
     ruleInfo.setPendingScanRecord(newRuleScanRecord());
     ruleInfosToScan.push_back({ &ruleInfo, /*InputIndex=*/0, nullptr, false });
 
+    // Request every recorded dependency now: each builds whether or not the
+    // rule runs, and the scan still checks them in order.
+    if (ruleInfo.rule->scansInputsInParallel()) {
+      std::lock_guard<std::mutex> guard(inputRequestsMutex);
+      for (auto dependency : ruleInfo.result.dependencies) {
+        inputRequests.push_back(
+            {nullptr, 0, &getRuleInfoForKey(dependency.keyID),
+             dependency.orderOnly, false, dependency.singleUse});
+      }
+    }
+
     return false;
   }
 
