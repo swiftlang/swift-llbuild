@@ -12,6 +12,7 @@
 
 #include "llbuild/BuildSystem/BuildDescription.h"
 
+#include "llbuild/BuildSystem/BuildValue.h"
 #include "llbuild/BuildSystem/Command.h"
 #include "llbuild/BuildSystem/Tool.h"
 
@@ -24,6 +25,11 @@ Command::~Command() {}
 
 basic::CommandSignature Command::getSignature() const {
   return basic::CommandSignature().combine(name);
+}
+
+BuildValue Command::getResultForOutputFromData(Node* node,
+                                               const core::ValueType& value) {
+  return getResultForOutput(node, BuildValue::fromData(value));
 }
 
 

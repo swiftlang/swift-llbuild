@@ -419,6 +419,13 @@ public:
   /// @name Conversion to core ValueType.
   /// @{
 
+  /// Decodes the kind of an encoded value and, when it holds output infos, the
+  /// one at the given index, skipping the others.
+  ///
+  /// \returns false if the value holds no output info at that index.
+  static bool decodeNthOutputInfo(const core::ValueType& value, unsigned n,
+                                  Kind& kind, FileInfo& info);
+
   static BuildValue fromData(const core::ValueType& value) {
     basic::BinaryDecoder decoder(StringRef((char*)value.data(), value.size()));
     return BuildValue(decoder);
@@ -476,6 +483,35 @@ inline buildsystem::BuildValue::BuildValue(basic::BinaryDecoder& coder) {
     stringValues = basic::StringList(coder);
   }
   coder.finish();
+}
+
+inline bool buildsystem::BuildValue::decodeNthOutputInfo(
+    const core::ValueType& value, unsigned n, Kind& kind, FileInfo& info) {
+  if (value.empty())
+    return false;
+  // Every file info encodes to the same number of bytes.
+  static const size_t encodedInfoSize = [] {
+    basic::BinaryEncoder coder;
+    coder.write(FileInfo());
+    return coder.contents().size();
+  }();
+
+  basic::BinaryDecoder coder(value);
+  BuildValue header;
+  coder.read(header.kind);
+  kind = header.kind;
+  if (!header.kindHasOutputInfo())
+    return false;
+  if (header.kindHasSignature())
+    coder.read(header.signature);
+  uint32_t numOutputInfos;
+  coder.read(numOutputInfos);
+  if (n >= numOutputInfos)
+    return false;
+  StringRef skipped;
+  coder.readBytes(n * encodedInfoSize, skipped);
+  coder.read(info);
+  return true;
 }
 
 inline core::ValueType buildsystem::BuildValue::toData() const {
