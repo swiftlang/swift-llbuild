@@ -298,7 +298,7 @@ public protocol ExternalCommand: AnyObject {
     
     /// Called to execute the given command.
     ///
-    /// This method is deprecated in favor of the execute(Command, BuildSystemCommandInterface, JobContext) -> CommandResult method.
+    /// This method is deprecated in favor of the execute(Command, BuildSystemCommandInterface, JobContext) -> CommandExecutionResult method.
     ///
     /// - command: A handle to the executing command.
     /// - commandInterface: A handle to the build system's command interface.
@@ -311,15 +311,9 @@ public protocol ExternalCommand: AnyObject {
     /// - command: A handle to the executing command.
     /// - commandInterface: A handle to the build system's command interface.
     /// - jobContext: A handle to opaque context of the executing job for spawning external processes.
-    /// - returns: command execution result.
-    func execute(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandResult
-
-    /// Called to execute the given command, returning its result with an optional payload to persist with a
-    /// successful result, which is provided back to `ProducesCustomBuildValue.isResultValid` when the result is
-    /// later validated.
-    ///
-    /// The default implementation calls `execute(_:_:_:)` and returns no payload.
-    func executeWithResult(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult
+    /// - returns: command execution result, including an optional payload to persist with a successful result, which is
+    ///   provided back to `ProducesCustomBuildValue.isResultValid` when the result is later validated.
+    func execute(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult
 }
 
 public extension ExternalCommand {
@@ -420,12 +414,9 @@ public extension ExternalCommand {
         return execute(command, commandInterface)
     }
     
-    func execute(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandResult {
-        return execute(command, commandInterface, jobContext) ? .succeeded : .failed
-    }
-
-    func executeWithResult(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult {
-        return CommandExecutionResult(execute(command, commandInterface, jobContext))
+    func execute(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult {
+        let succeeded: Bool = execute(command, commandInterface, jobContext)
+        return CommandExecutionResult(succeeded ? .succeeded : .failed)
     }
 
     // If this implementation is invoked, it means that the client implementing ExternalCommand did not
@@ -556,7 +547,7 @@ private final class CommandWrapper {
 
     func executeCommand(_: OpaquePointer, _ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t, _ jobContext: OpaquePointer) -> CommandResult {
         let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
-        let execution = command.executeWithResult(_command, commandInterface, JobContext(jobContext))
+        let execution: CommandExecutionResult = command.execute(_command, commandInterface, JobContext(jobContext))
         pendingResultPayload = execution.result == .succeeded ? execution.payload : nil
         return execution.result
     }

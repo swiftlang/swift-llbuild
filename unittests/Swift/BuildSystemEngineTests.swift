@@ -509,7 +509,7 @@ commands:
                 return []
             }
 
-            func executeWithResult(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult {
+            func execute(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult {
                 executed = true
                 return CommandExecutionResult(succeed ? .succeeded : .failed, payload: payload)
             }
