@@ -52,6 +52,7 @@ extension BuildValueKind: CustomStringConvertible {
         case .target: return "target"
         case .filteredDirectoryContents: return "filteredDirectoryContents"
         case .successfulCommandWithOutputSignature: return "successfulCommandWithOutputSignature"
+        case .successfulCommandWithPayload: return "successfulCommandWithPayload"
         @unknown default:
             return "unknown"
         }
@@ -148,6 +149,7 @@ public class BuildValue: CustomStringConvertible, Equatable, Hashable {
         case .target: return Target(buildValue)
         case .filteredDirectoryContents: return FilteredDirectoryContents(buildValue)
         case .successfulCommandWithOutputSignature: return SuccessfulCommandWithOutputSignature(buildValue)
+        case .successfulCommandWithPayload: return SuccessfulCommandWithPayload(buildValue)
         @unknown default: return nil
         }
     }
@@ -497,6 +499,44 @@ public class BuildValue: CustomStringConvertible, Equatable, Hashable {
         
         public override var description: String {
             return "<BuildValue.\(type(of: self)) outputInfos=[\(outputInfos.map { $0.description }.joined(separator: ", "))] signature=\(signature)>"
+        }
+    }
+
+    public final class SuccessfulCommandWithPayload: BuildValue {
+        public convenience init(outputInfos: [FileInfo], payload: [UInt8]) {
+            let value = payload.withUnsafeBufferPointer { buffer in
+                llb_build_value_make_successful_command_with_payload(outputInfos, Int32(outputInfos.count), llb_data_t(length: UInt64(buffer.count), data: buffer.baseAddress))
+            }
+            self.init(value)
+        }
+
+        public var outputInfos: [FileInfo] {
+            var result: [FileInfo] = []
+            withUnsafeMutablePointer(to: &result) { ptr in
+                llb_build_value_get_file_infos(internalBuildValue, ptr) { ctx, fileInfo in
+                    ctx!.assumingMemoryBound(to: [FileInfo].self).pointee.append(fileInfo)
+                }
+            }
+            return result
+        }
+
+        public var payload: [UInt8] {
+            var result: [UInt8] = []
+            withUnsafeMutablePointer(to: &result) { ptr in
+                llb_build_value_get_payload(internalBuildValue, ptr) { ctx, data in
+                    ctx!.assumingMemoryBound(to: [UInt8].self).pointee.append(contentsOf: UnsafeBufferPointer(start: data.data, count: Int(data.length)))
+                }
+            }
+            return result
+        }
+
+        override func equal(to other: BuildValue) -> Bool {
+            guard let other = other as? SuccessfulCommandWithPayload else { return false }
+            return outputInfos == other.outputInfos && payload == other.payload
+        }
+
+        public override var description: String {
+            return "<BuildValue.\(type(of: self)) outputInfos=[\(outputInfos.map { $0.description }.joined(separator: ", "))] payloadSize=\(payload.count)>"
         }
     }
 

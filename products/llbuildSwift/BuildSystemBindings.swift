@@ -215,6 +215,9 @@ private final class ToolWrapper {
             _delegate.is_result_valid = nil
             _delegate.is_result_valid_with_fallback = nil
         }
+        _delegate.copy_result_payload = {
+            return BuildSystem.toCommandWrapper($0!).copyResultPayload($1!, $2!)
+        }
         let shouldExecuteDetached = (command as? ExternalDetachedCommand)?.shouldExecuteDetached == true
         if shouldExecuteDetached {
             _delegate.execute_command_detached = {
@@ -295,7 +298,7 @@ public protocol ExternalCommand: AnyObject {
     
     /// Called to execute the given command.
     ///
-    /// This method is deprecated in favor of the execute(Command, BuildSystemCommandInterface, JobContext) -> CommandResult method.
+    /// This method is deprecated in favor of the execute(Command, BuildSystemCommandInterface, JobContext) -> CommandExecutionResult method.
     ///
     /// - command: A handle to the executing command.
     /// - commandInterface: A handle to the build system's command interface.
@@ -308,8 +311,9 @@ public protocol ExternalCommand: AnyObject {
     /// - command: A handle to the executing command.
     /// - commandInterface: A handle to the build system's command interface.
     /// - jobContext: A handle to opaque context of the executing job for spawning external processes.
-    /// - returns: command execution result.
-    func execute(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandResult
+    /// - returns: command execution result, including an optional payload to persist with a successful result, which is
+    ///   provided back to `ProducesCustomBuildValue.isResultValid` when the result is later validated.
+    func execute(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult
 }
 
 public extension ExternalCommand {
@@ -380,6 +384,17 @@ public protocol ProducesCustomBuildValue: AnyObject {
     func isResultValid(_ command: Command, _ buildValue: BuildValue, _ fallback: @escaping (Command, BuildValue) -> Bool) -> Bool
 }
 
+public struct CommandExecutionResult: Sendable {
+
+    public var result: CommandResult
+    public var payload: [UInt8]?
+
+    public init(_ result: CommandResult, payload: [UInt8]? = nil) {
+        self.result = result
+        self.payload = payload
+    }
+}
+
 public extension ProducesCustomBuildValue {
     func isResultValid(_ command: Command, _ buildValue: BuildValue, _ fallback: @escaping (Command, BuildValue) -> Bool) -> Bool {
         // This should default to the fallback, but instead we defer to ProducesCustomBuildValue.isResultValid(_:_:) for backward compatibility.
@@ -399,8 +414,9 @@ public extension ExternalCommand {
         return execute(command, commandInterface)
     }
     
-    func execute(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandResult {
-        return execute(command, commandInterface, jobContext) ? .succeeded : .failed
+    func execute(_ command: Command, _ commandInterface: BuildSystemCommandInterface, _ jobContext: JobContext) -> CommandExecutionResult {
+        let succeeded: Bool = execute(command, commandInterface, jobContext)
+        return CommandExecutionResult(succeeded ? .succeeded : .failed)
     }
 
     // If this implementation is invoked, it means that the client implementing ExternalCommand did not
@@ -437,6 +453,7 @@ public extension ProducesCustomBuildValue {
 private final class CommandWrapper {
     let command: ExternalCommand
     var _command: Command
+    private var pendingResultPayload: [UInt8]?
 
     init(command: ExternalCommand) {
         self.command = command
@@ -530,7 +547,9 @@ private final class CommandWrapper {
 
     func executeCommand(_: OpaquePointer, _ buildsystemInterface: OpaquePointer, _ taskInterface: llb_task_interface_t, _ jobContext: OpaquePointer) -> CommandResult {
         let commandInterface = BuildSystemCommandInterface(buildsystemInterface, taskInterface)
-        return command.execute(_command, commandInterface, JobContext(jobContext))
+        let execution: CommandExecutionResult = command.execute(_command, commandInterface, JobContext(jobContext))
+        pendingResultPayload = execution.result == .succeeded ? execution.payload : nil
+        return execution.result
     }
 
     func executeDetachedCommand(
@@ -550,6 +569,15 @@ private final class CommandWrapper {
             }
         }
         return (command as! ExternalDetachedCommand).executeDetached(_command, commandInterface, JobContext(jobContext), resultReceiver)
+    }
+
+    func copyResultPayload(_: OpaquePointer, _ data: UnsafeMutablePointer<llb_data_t>) -> Bool {
+        guard let payload = pendingResultPayload else {
+            return false
+        }
+        pendingResultPayload = nil
+        data.pointee = payload.isEmpty ? llb_data_t(length: 0, data: nil) : copiedDataFromBytes(payload)
+        return true
     }
 
     func cancelDetachedCommand(_: OpaquePointer) {

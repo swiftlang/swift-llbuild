@@ -361,10 +361,17 @@ bool ExternalCommand::canUpdateIfNewerWithResult(const BuildValue& result) {
 
 BuildValue
 ExternalCommand::computeCommandResult(BuildSystem& system, core::TaskInterface ti) {
+  SmallVector<FileInfo, 8> outputInfos;
+  computeOutputInfos(system, ti, outputInfos);
+  return BuildValue::makeSuccessfulCommand(outputInfos);
+}
+
+void ExternalCommand::computeOutputInfos(BuildSystem& system,
+                                         core::TaskInterface ti,
+                                         SmallVectorImpl<FileInfo>& outputInfos) {
   // Capture the file information for each of the output nodes.
   //
   // FIXME: We need to delegate to the node here.
-  SmallVector<FileInfo, 8> outputInfos;
   for (auto* node: outputs) {
     if (node->isCommandTimestamp()) {
       // FIXME: We currently have to shoehorn the timestamp into a fake file
@@ -391,8 +398,6 @@ ExternalCommand::computeCommandResult(BuildSystem& system, core::TaskInterface t
     info.size = ti.currentEpoch();
     outputInfos.push_back(info);
   }
-
-  return BuildValue::makeSuccessfulCommand(outputInfos);
 }
 
 void ExternalCommand::execute(BuildSystem& system,

@@ -152,6 +152,51 @@ TEST(BuildValueTest, commandValueWithSignatureSingleOutputSerialization) {
                     infos, signature).toData()).toData());
 }
 
+TEST(BuildValueTest, commandValueWithPayloadSerialization) {
+  basic::FileInfo infos[2] = {};
+  infos[0].size = 1;
+  infos[1].size = 2;
+  std::string payload("client\0payload", 14);
+
+  {
+    BuildValue a = BuildValue::makeSuccessfulCommandWithPayload(infos, payload);
+    EXPECT_TRUE(a.isSuccessfulCommand());
+    EXPECT_EQ(a.getNumOutputs(), 2U);
+    EXPECT_EQ(a.getNthOutputInfo(1).size, 2U);
+    EXPECT_EQ(a.getPayload(), payload);
+  }
+
+  {
+    BuildValue tmp = BuildValue::makeSuccessfulCommandWithPayload(infos, payload);
+    BuildValue a = std::move(tmp);
+    EXPECT_EQ(a.getPayload(), payload);
+    EXPECT_EQ(a.toData(),
+              BuildValue::makeSuccessfulCommandWithPayload(infos, payload).toData());
+  }
+
+  {
+    BuildValue tmp = BuildValue::makeSuccessfulCommandWithPayload(infos, payload);
+    BuildValue a{ tmp };
+    EXPECT_EQ(a.getPayload(), payload);
+  }
+
+  {
+    BuildValue a = BuildValue::fromData(
+        BuildValue::makeSuccessfulCommandWithPayload(infos, payload).toData());
+    EXPECT_EQ(a.getPayload(), payload);
+    EXPECT_EQ(a.toData(),
+              BuildValue::makeSuccessfulCommandWithPayload(infos, payload).toData());
+  }
+
+  EXPECT_NE(BuildValue::makeSuccessfulCommandWithPayload(infos, "a").toData(),
+            BuildValue::makeSuccessfulCommandWithPayload(infos, "b").toData());
+
+  EXPECT_EQ(BuildValue::fromData(
+                BuildValue::makeSuccessfulCommandWithPayload(infos, "").toData())
+                .getPayload(),
+            "");
+}
+
 TEST(BuildValueTest, directoryListValues) {
   basic::FileInfo mockInfo{};
   std::vector<std::string> strings{ "hello", "world" };

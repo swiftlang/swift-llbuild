@@ -980,6 +980,11 @@ typedef struct llb_buildsystem_external_command_delegate_t_ {
   /// pointer.
   void (*destroy_context)(void* context);
 
+  /// Called after an execution of the command succeeds, to obtain an opaque,
+  /// client-defined payload to persist with its result.
+  bool (*copy_result_payload)(void* context, llb_buildsystem_command_t* command,
+                              llb_data_t* data_out);
+
 } llb_buildsystem_external_command_delegate_t;
 
 /// Create a new external command instance.

@@ -111,6 +111,10 @@ protected:
   /// Compute the output result for the command.
   virtual BuildValue computeCommandResult(BuildSystem& system, core::TaskInterface ti);
 
+  /// Capture the file information for each of the command's outputs
+  void computeOutputInfos(BuildSystem& system, core::TaskInterface ti,
+                          SmallVectorImpl<basic::FileInfo>& outputInfos);
+
 public:
   using Command::Command;
 
