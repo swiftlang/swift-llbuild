@@ -117,6 +117,8 @@ class ShellCommand : public ExternalCommand {
 
   virtual basic::CommandSignature getSignature() const override;
 
+  virtual bool signatureDependsOnlyOnDescription() const override { return true; }
+
   bool processDiscoveredDependencies(BuildSystem& system,
                                      core::TaskInterface ti,
                                      basic::QueueJobContext* context);

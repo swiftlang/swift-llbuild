@@ -15,6 +15,8 @@
 #include "llbuild/BuildSystem/Command.h"
 #include "llbuild/BuildSystem/Tool.h"
 
+#include <thread>
+
 using namespace llbuild;
 using namespace llbuild::buildsystem;
 
@@ -55,4 +57,29 @@ Tool& BuildDescription::addTool(std::unique_ptr<Tool> value) {
   auto& result = *value.get();
   getTools()[value->getName()] = std::move(value);
   return result;
+}
+
+void llbuild::buildsystem::precomputeCommandSignatures(
+    const BuildDescription& description, unsigned threadCount,
+    const std::atomic<bool>& stop) {
+  std::vector<const Command*> commands;
+  for (const auto& entry : description.getCommands())
+    if (entry.getValue()->signatureDependsOnlyOnDescription())
+      commands.push_back(entry.getValue().get());
+
+  std::atomic<size_t> next{0};
+  auto work = [&] {
+    while (!stop) {
+      size_t i = next++;
+      if (i >= commands.size())
+        return;
+      (void)commands[i]->getSignature();
+    }
+  };
+  std::vector<std::thread> threads;
+  for (unsigned i = 1; i < threadCount; ++i)
+    threads.emplace_back(work);
+  work();
+  for (auto& thread : threads)
+    thread.join();
 }
