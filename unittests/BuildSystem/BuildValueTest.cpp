@@ -152,6 +152,39 @@ TEST(BuildValueTest, commandValueWithSignatureSingleOutputSerialization) {
                     infos, signature).toData()).toData());
 }
 
+/// Decoding one output's info gives the same info as decoding the whole value.
+TEST(BuildValueTest, decodeNthOutputInfo) {
+  basic::FileInfo infos[3] = {};
+  infos[0].size = 1;
+  infos[1].size = 2;
+  infos[2].size = 3;
+  auto check = [&](const BuildValue& value) {
+    auto data = value.toData();
+    for (unsigned i = 0; i != 3; ++i) {
+      BuildValue::Kind kind;
+      basic::FileInfo info;
+      EXPECT_TRUE(BuildValue::decodeNthOutputInfo(data, i, kind, info));
+      EXPECT_EQ(kind, value.getKind());
+      EXPECT_EQ(info.size, infos[i].size);
+    }
+    BuildValue::Kind kind;
+    basic::FileInfo info;
+    EXPECT_FALSE(BuildValue::decodeNthOutputInfo(data, 3, kind, info));
+  };
+  check(BuildValue::makeSuccessfulCommand(infos));
+  check(BuildValue::makeSuccessfulCommandWithOutputSignature(
+      infos, llbuild::basic::CommandSignature(0xDEADBEEF)));
+
+  // Values without output infos, and empty values, have none to decode.
+  BuildValue::Kind kind;
+  basic::FileInfo info;
+  EXPECT_FALSE(BuildValue::decodeNthOutputInfo(
+      BuildValue::makeFailedCommand().toData(), 0, kind, info));
+  EXPECT_EQ(kind, BuildValue::Kind::FailedCommand);
+  EXPECT_FALSE(BuildValue::decodeNthOutputInfo(core::ValueType(), 0, kind,
+                                               info));
+}
+
 TEST(BuildValueTest, directoryListValues) {
   basic::FileInfo mockInfo{};
   std::vector<std::string> strings{ "hello", "world" };

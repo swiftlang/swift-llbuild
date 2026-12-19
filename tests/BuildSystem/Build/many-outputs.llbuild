@@ -1,0 +1,57 @@
+# Check that a command with enough outputs to find their indices in a map, including an output listed twice, reports
+# each output's own result.
+#
+# RUN: rm -rf %t.build
+# RUN: mkdir -p %t.build
+# RUN: cp %s %t.build/build.llbuild
+# RUN: echo 1 > %t.build/input
+# RUN: %{llbuild} buildsystem build --serial --chdir %t.build > %t.out
+# RUN: %{FileCheck} --input-file=%t.out %s
+#
+# CHECK: GEN
+# CHECK-DAG: USE-34
+# CHECK-DAG: USE-35
+
+# Rerun the producer, which now only rewrites out-35. Only the command using out-35 runs again.
+#
+# RUN: echo 2 > %t.build/input
+# RUN: echo "START." > %t2.out
+# RUN: %{llbuild} buildsystem build --serial --chdir %t.build >> %t2.out
+# RUN: echo "EOF" >> %t2.out
+# RUN: %{FileCheck} --input-file=%t2.out %s --check-prefix=CHECK-REBUILD
+#
+# CHECK-REBUILD: START.
+# CHECK-REBUILD-NOT: USE-34
+# CHECK-REBUILD: GEN
+# CHECK-REBUILD-NOT: USE-34
+# CHECK-REBUILD: USE-35
+# CHECK-REBUILD-NOT: USE-34
+# CHECK-REBUILD: EOF
+
+client:
+  name: basic
+
+targets:
+  "": ["use-34", "use-35"]
+
+commands:
+  gen:
+    tool: shell
+    description: GEN
+    inputs: ["input"]
+    outputs: ["out-0", "out-1", "out-2", "out-3", "out-4", "out-5", "out-6", "out-7", "out-8", "out-9", "out-10", "out-11", "out-12", "out-13", "out-14", "out-15", "out-16", "out-17", "out-18", "out-19", "out-20", "out-21", "out-22", "out-23", "out-24", "out-25", "out-26", "out-27", "out-28", "out-29", "out-30", "out-31", "out-32", "out-33", "out-34", "out-35", "out-36", "out-37", "out-38", "out-39", "unused", "unused"]
+    args: ["/bin/sh", "-c", "if [ -e out-0 ]; then echo changed > out-35; else for i in $(seq 0 39); do echo x > out-$i; done; fi"]
+
+  use-34:
+    tool: shell
+    description: USE-34
+    inputs: ["out-34"]
+    outputs: ["use-34"]
+    args: ["cp", "out-34", "use-34"]
+
+  use-35:
+    tool: shell
+    description: USE-35
+    inputs: ["out-35"]
+    outputs: ["use-35"]
+    args: ["cp", "out-35", "use-35"]
