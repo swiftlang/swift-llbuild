@@ -84,6 +84,10 @@ public:
   virtual void getVerboseDescription(SmallVectorImpl<char> &result) const override = 0;
 
   virtual basic::CommandSignature getSignature() const;
+
+  /// Whether getSignature() depends only on the description, so it can be
+  /// computed early on any thread.
+  virtual bool signatureDependsOnlyOnDescription() const { return false; }
   
   /// @}
 

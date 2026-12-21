@@ -19,7 +19,9 @@
 
 #include "gtest/gtest.h"
 
+#include <atomic>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace llbuild;
@@ -31,6 +33,51 @@ namespace {
 
 // These tests drive the build-file front-end; BuildDescriptionBuilderTest covers
 // the same environment behavior reached through the in-memory builder instead.
+
+/// Signatures precomputed while another thread asks for them match serial ones.
+TEST(ShellCommandTest, signaturesPrecomputedConcurrently) {
+  std::string manifest = R"(
+client:
+  name: basic
+env-bases:
+  common:
+    A: one
+    B: two
+commands:
+)";
+  for (int i = 0; i != 300; ++i) {
+    auto n = std::to_string(i);
+    manifest += "  C" + n + ":\n    tool: shell\n    inputs: [\"in" + n + "\"]\n    outputs: [\"out" + n + "\"]\n"
+                "    args: [\"/bin/echo\", \"" + n + "\"]\n    env-base: common\n    env:\n      N: \"" + n + "\"\n";
+  }
+
+  StubBuildFileDelegate delegate;
+  TmpDir firstDir(__FUNCTION__);
+  TmpDir secondDir(__FUNCTION__);
+  auto concurrent = loadBuildFile(delegate, firstDir, manifest);
+  auto serial = loadBuildFile(delegate, secondDir, manifest);
+  ASSERT_TRUE(concurrent != nullptr);
+  ASSERT_TRUE(serial != nullptr);
+  ASSERT_EQ(concurrent->getCommands().size(), 300u);
+
+  std::vector<const Command*> commands;
+  for (const auto& entry : concurrent->getCommands())
+    commands.push_back(entry.getValue().get());
+  std::atomic<bool> stop{false};
+  std::thread precompute([&] {
+    precomputeCommandSignatures(*concurrent, 8, stop);
+  });
+  // Opposite order, so both sides compute some of the same signatures.
+  for (auto it = commands.rbegin(); it != commands.rend(); ++it)
+    (void)(*it)->getSignature();
+  precompute.join();
+
+  for (const auto& entry : serial->getCommands()) {
+    auto* other = commandNamed(*concurrent, entry.getKey());
+    ASSERT_TRUE(other != nullptr);
+    EXPECT_EQ(other->getSignature(), entry.getValue()->getSignature()) << entry.getKey().str();
+  }
+}
 
 /// A command with no base keeps its own bindings, unchanged.
 TEST(ShellCommandTest, withoutBase) {
